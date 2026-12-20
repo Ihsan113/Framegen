@@ -26,8 +26,10 @@ import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.SurfaceControl
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import java.util.concurrent.atomic.AtomicBoolean
@@ -166,13 +168,47 @@ class FgService : Service() {
         return START_STICKY
     }
 
+    /**
+     * Terapkan flag eSkipScreenshot (0x40) pada SurfaceControl milik SurfaceView
+     * agar VirtualDisplay tidak menangkap ulang overlay sendiri (memutus feedback loop).
+     */
+    private fun applySkipScreenshotOnSurface(sv: SurfaceView): Boolean {
+        return try {
+            val sc: SurfaceControl = sv.surfaceControl
+            val tx = SurfaceControl.Transaction()
+            var applied = false
+            try {
+                val m = tx.javaClass.getMethod("setSkipScreenshot", SurfaceControl::class.java, Boolean::class.javaPrimitiveType)
+                m.invoke(tx, sc, true)
+                applied = true
+            } catch (_: Exception) {
+                try {
+                    val m2 = tx.javaClass.getMethod(
+                        "setFlags",
+                        SurfaceControl::class.java,
+                        Int::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType
+                    )
+                    // SurfaceComposerClient::eSkipScreenshot = 0x00000040
+                    m2.invoke(tx, sc, 0x40, 0x40)
+                    applied = true
+                } catch (_: Exception) {}
+            }
+            if (applied) tx.apply()
+            tx.close()
+            applied
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun startPipeline(resultCode: Int, data: Intent) {
         stopAll()
         isRunning = true
+        exclusionOk = false
         val cfg = FgConfig.load(this)
         configRef.set(cfg)
 
-        // Root Turbo Auto-On saat Frame Gen mulai
         if (cfg.autoTurbo) {
             Thread {
                 val r = RootShell.runOpt(this, "gpu_on ${cfg.targetHz}")
@@ -217,13 +253,12 @@ class FgService : Service() {
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = 0
         lp.y = 0
-        // Coba aktifkan private flag skip-screenshot agar VirtualDisplay mengurangi feedback loop
-        tryApplySkipScreenshot(lp)
         overlayLp = lp
         sv.alpha = 1.0f
 
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
+                exclusionOk = applySkipScreenshotOnSurface(sv)
                 val r = FgRenderer(
                     capW = capW,
                     capH = capH,
@@ -232,12 +267,18 @@ class FgService : Service() {
                     outH = curScreenH,
                     configRef = configRef,
                     thermalThrottle = thermalThrottle,
-                    onStats = { inFps, outFps ->
+                    onStats = { inFps, outFps, bypassed ->
                         lastInFps = inFps
                         lastOutFps = outFps
-                        val guardTag = if (thermalThrottle.get()) " · COOL" else ""
+                        val modeTag = when {
+                            configRef.get().passthrough -> " · 1:1"
+                            bypassed -> " · BYP"
+                            thermalThrottle.get() -> " · COOL"
+                            else -> ""
+                        }
+                        val exTag = if (exclusionOk) "EX:OK" else "EX:NO"
                         mainHandler.post {
-                            hudView?.text = "FG ${inFps}→${outFps} FPS · $lastTempText$guardTag"
+                            hudView?.text = "FG ${inFps}→${outFps} · $lastTempText · $exTag$modeTag"
                         }
                     },
                     onInputSurfaceReady = { inSurf ->
@@ -265,6 +306,7 @@ class FgService : Service() {
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                 if (width > 0 && height > 0) {
+                    exclusionOk = applySkipScreenshotOnSurface(sv) || exclusionOk
                     val c = configRef.get()
                     val cw = ((width * c.captureScale).toInt() / 2) * 2
                     val ch = ((height * c.captureScale).toInt() / 2) * 2
@@ -285,18 +327,9 @@ class FgService : Service() {
         mainHandler.post(tempTicker)
     }
 
-    private fun tryApplySkipScreenshot(lp: WindowManager.LayoutParams) {
-        try {
-            val f = WindowManager.LayoutParams::class.java.getField("privateFlags")
-            val cur = f.getInt(lp)
-            // PRIVATE_FLAG_IS_ROUNDED_CORNERS_OVERLAY / skip flags differ per ROM, try safely
-            f.setInt(lp, cur or 0x00000010)
-        } catch (_: Exception) {}
-    }
-
     private fun addHudPill(visible: Boolean) {
         val tv = TextView(this).apply {
-            text = "FG --→-- FPS · --°C"
+            text = "FG --→-- · --°C"
             setTextColor(Color.parseColor("#E6FFF6"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setPadding(24, 10, 24, 10)
@@ -305,7 +338,7 @@ class FgService : Service() {
                 cornerRadius = 40f
                 setStroke(2, Color.parseColor("#8000E5A0"))
             }
-            visibility = if (visible) TextView.VISIBLE else TextView.GONE
+            visibility = if (visible) View.VISIBLE else View.GONE
         }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -318,7 +351,6 @@ class FgService : Service() {
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = 24
         lp.y = 90
-        tryApplySkipScreenshot(lp)
 
         var startX = 0
         var startY = 0
@@ -346,6 +378,7 @@ class FgService : Service() {
 
     private fun stopAll() {
         isRunning = false
+        exclusionOk = false
         thermalThrottle.set(false)
         mainHandler.removeCallbacks(tempTicker)
         try { virtualDisplay?.release() } catch (_: Exception) {}
@@ -392,8 +425,8 @@ class FgService : Service() {
         )
         return Notification.Builder(this, CH_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("M5 FrameGen v2.0 Aktif")
-            .setContentText("Zero-Waste GLSL + Root Turbo (POCO M5)")
+            .setContentTitle("M5 FrameGen v2.1 Aktif")
+            .setContentText("Non-blocking pacing + SurfaceControl exclusion")
             .setContentIntent(openPi)
             .addAction(Notification.Action.Builder(null, "Stop", stopPi).build())
             .setOngoing(true)
@@ -410,6 +443,7 @@ class FgService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
 
         @Volatile var isRunning = false
+        @Volatile var exclusionOk = false
         @Volatile var lastInFps = 0
         @Volatile var lastOutFps = 0
         @Volatile var lastTempC = 0f

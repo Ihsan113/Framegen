@@ -67,7 +67,9 @@ class MainActivity : AppCompatActivity() {
                 put("tempC", FgService.lastTempC.toDouble())
                 put("overlayOk", Settings.canDrawOverlays(this@MainActivity))
                 put("rootOk", RootShell.isRooted())
+                put("exclusionOk", FgService.exclusionOk)
                 put("mode", cfg.mode)
+                put("passthrough", cfg.passthrough)
                 put("preset", cfg.preset)
                 put("uiGuard", cfg.uiGuard)
                 put("autoTurbo", cfg.autoTurbo)
@@ -83,6 +85,7 @@ class MainActivity : AppCompatActivity() {
                 val cfg = FgConfig(
                     mode = o.optString("mode", "30to60"),
                     preset = o.optString("preset", "seimbang"),
+                    passthrough = o.optBoolean("passthrough", false),
                     uiGuard = o.optBoolean("uiGuard", true),
                     autoTurbo = o.optBoolean("autoTurbo", true),
                     thermalGuard = o.optBoolean("thermalGuard", true),

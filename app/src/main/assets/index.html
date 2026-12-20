@@ -83,7 +83,7 @@ body{
 <div class="hdr">
   <div>
     <h1>M5 <span>FrameGen</span></h1>
-    <p>v2.0 · Zero-Waste GLSL · POCO M5</p>
+    <p>v2.1 · Anti-Loop & Timestamp Pacing · POCO M5</p>
   </div>
   <div class="badge" id="rootBadge">Checking</div>
 </div>
@@ -123,6 +123,13 @@ body{
   <h2>Optimasi Engine & Root Turbo</h2>
   <div class="row">
     <div>
+      <div class="lbl">Mode Passthrough (Uji 1:1)</div>
+      <div class="sub">Tes kecerahan & delay tanpa interpolasi</div>
+    </div>
+    <div class="sw" id="swPass" onclick="toggleBool('passthrough')"></div>
+  </div>
+  <div class="row">
+    <div>
       <div class="lbl">UI / HUD Static Guard</div>
       <div class="sub">Jaga minimap, tombol & teks game tajam</div>
     </div>
@@ -155,7 +162,7 @@ body{
 <div id="toast"></div>
 
 <script>
-let cfg = { mode:'30to60', preset:'seimbang', uiGuard:true, autoTurbo:true, thermalGuard:true, showHud:true };
+let cfg = { mode:'30to60', passthrough:false, preset:'seimbang', uiGuard:true, autoTurbo:true, thermalGuard:true, showHud:true };
 
 function toast(msg){
   const el = document.getElementById('toast');
@@ -169,6 +176,7 @@ window.onToast = toast;
 function render(){
   document.querySelectorAll('#segMode button').forEach(b=>b.classList.toggle('on', b.dataset.v===cfg.mode));
   document.querySelectorAll('#segPreset button').forEach(b=>b.classList.toggle('on', b.dataset.v===cfg.preset));
+  document.getElementById('swPass').classList.toggle('on', !!cfg.passthrough);
   document.getElementById('swGuard').classList.toggle('on', !!cfg.uiGuard);
   document.getElementById('swTurbo').classList.toggle('on', !!cfg.autoTurbo);
   document.getElementById('swTherm').classList.toggle('on', !!cfg.thermalGuard);
@@ -193,10 +201,10 @@ function poll(){
   if(!window.M5) return;
   try{
     const s = JSON.parse(M5.getState());
-    cfg = { mode:s.mode, preset:s.preset, uiGuard:s.uiGuard, autoTurbo:s.autoTurbo, thermalGuard:s.thermalGuard, showHud:s.showHud };
+    cfg = { mode:s.mode, passthrough:!!s.passthrough, preset:s.preset, uiGuard:s.uiGuard, autoTurbo:s.autoTurbo, thermalGuard:s.thermalGuard, showHud:s.showHud };
     render();
     const rb = document.getElementById('rootBadge');
-    rb.textContent = s.rootOk ? 'Root Turbo' : 'Non-Root';
+    rb.textContent = (s.rootOk ? 'Root' : 'Non-Root') + (s.running ? (s.exclusionOk ? ' · EX:OK' : ' · EX:NO') : '');
     rb.className = 'badge ' + (s.rootOk ? 'ok' : 'no');
     window.onFgState(s.running);
     document.getElementById('fpsVal').innerHTML = (s.running ? `${s.inFps} → ${s.outFps}` : '-- → --') + '<small>FPS</small>';

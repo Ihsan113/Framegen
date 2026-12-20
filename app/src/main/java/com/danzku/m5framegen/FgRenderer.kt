@@ -18,8 +18,11 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
 /**
- * Mesin Frame Generation v2.0 (Zero-Waste GLSL ES 3.0) khusus POCO M5 (Mali-G57 MC2).
- * Tidak lagi memakai FBO luma terpisah: luminance dipack langsung ke channel Alpha Pass 1.
+ * Mesin Frame Generation v2.1 khusus POCO M5 (Mali-G57 MC2):
+ *  - eglSwapInterval(0) (non-blocking) agar tidak double-stall saat VSync lewat
+ *  - Frame pacing berbasis SurfaceTexture.getTimestamp() (bypass otomatis jika game >= 52 FPS di 60Hz)
+ *  - GL_BLEND dimatikan penuh agar warna & brightness 100% asli
+ *  - Mode Passthrough (1:1) untuk diagnosa warna, delay, dan feedback loop
  */
 class FgRenderer(
     private var capW: Int,
@@ -29,7 +32,7 @@ class FgRenderer(
     private var outH: Int,
     private val configRef: AtomicReference<FgConfig>,
     private val thermalThrottle: AtomicBoolean,
-    private val onStats: (inFps: Int, outFps: Int) -> Unit,
+    private val onStats: (inFps: Int, outFps: Int, bypassed: Boolean) -> Unit,
     private val onInputSurfaceReady: (Surface) -> Unit,
     private val onRenderThreadReady: (tid: Int) -> Unit,
     private val onError: (String) -> Unit
@@ -47,7 +50,6 @@ class FgRenderer(
     private var inputSurface: Surface? = null
     private val texMatrix = FloatArray(16)
 
-    // Hanya 2 frame RGB+Luma (A8) dan 1 MV map!
     private val frameTex = IntArray(2)
     private val frameFbo = IntArray(2)
     private var mvTex = 0
@@ -82,7 +84,13 @@ class FgRenderer(
     private var inCount = 0
     private var outCount = 0
     private var statsStartNs = 0L
+
+    // Timestamp-based pacing
+    private var lastStTsNs = 0L
+    private var emaFrameGapNs = 33_333_333L // default 30 FPS
+    private var lastRealDrawNs = 0L
     private var pendingInterp = false
+    private var lastBypassed = false
     private var skipToggle = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
@@ -129,6 +137,7 @@ class FgRenderer(
             createFbos()
             hasTwoFrames = false
             pendingInterp = false
+            lastStTsNs = 0L
         }
     }
 
@@ -173,10 +182,15 @@ class FgRenderer(
         check(EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
             "eglMakeCurrent failed"
         }
-        EGL14.eglSwapInterval(eglDisplay, 1)
+        // Non-blocking swap agar thread tidak pernah double-stall saat 1 frame lewat budget VSync
+        EGL14.eglSwapInterval(eglDisplay, 0)
     }
 
     private fun initGlResources() {
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glClearColor(0f, 0f, 0f, 1f)
+
         val vaos = IntArray(1)
         GLES30.glGenVertexArrays(1, vaos, 0)
         dummyVao = vaos[0]
@@ -230,7 +244,6 @@ class FgRenderer(
         val div = max(2, configRef.get().mvDivisor)
         mvW = max(12, capW / (div * 4))
         mvH = max(12, capH / (div * 4))
-        // GL_LINEAR agar shader interpolasi dapat smooth bilinear MV gratis dari hardware Mali-G57!
         val mvPair = createFbo(mvW, mvH, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_LINEAR)
         mvFbo = mvPair.first
         mvTex = mvPair.second
@@ -248,11 +261,19 @@ class FgRenderer(
     private fun renderTick(nowNs: Long) {
         val cfg = configRef.get()
         GLES30.glBindVertexArray(dummyVao)
+        GLES30.glDisable(GLES30.GL_BLEND)
 
         if (frameAvailable.getAndSet(false)) {
             val st = surfaceTexture ?: return
             st.updateTexImage()
             st.getTransformMatrix(texMatrix)
+            val ts = st.timestamp
+            if (lastStTsNs != 0L && ts > lastStTsNs) {
+                val gap = (ts - lastStTsNs).coerceIn(8_000_000L, 120_000_000L)
+                emaFrameGapNs = (emaFrameGapNs * 7L + gap) / 8L
+            }
+            lastStTsNs = ts
+            lastRealDrawNs = nowNs
 
             val prevIdx = curIdx
             curIdx = 1 - curIdx
@@ -268,8 +289,11 @@ class FgRenderer(
             GLES30.glUniformMatrix4fv(uOesMat, 1, false, texMatrix, 0)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-            if (hasTwoFrames) {
-                // Pass 2: Block Matching SAD langsung dari channel .a
+            // Bypass interpolasi jika passthrough aktif ATAU game sudah lancar >= 52 FPS di mode 60Hz
+            val highFpsBypass = (cfg.mode == "30to60" && emaFrameGapNs < 19_200_000L)
+            lastBypassed = cfg.passthrough || highFpsBypass
+
+            if (!lastBypassed && hasTwoFrames) {
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, mvFbo)
                 GLES30.glViewport(0, 0, mvW, mvH)
                 GLES30.glUseProgram(progMv)
@@ -282,11 +306,11 @@ class FgRenderer(
                 GLES30.glUniform2f(uMvGrid, mvW.toFloat(), mvH.toFloat())
                 GLES30.glUniform2f(uMvTexelStep, cfg.mvDivisor.toFloat() / capW, cfg.mvDivisor.toFloat() / capH)
                 GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-            } else {
+            } else if (!hasTwoFrames) {
                 hasTwoFrames = true
             }
 
-            // Present real frame
+            // Present real frame murni (alpha 1.0, tanpa blending)
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glViewport(0, 0, outW, outH)
             GLES30.glUseProgram(progPresent)
@@ -296,9 +320,14 @@ class FgRenderer(
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             EGL14.eglSwapBuffers(eglDisplay, eglSurface)
             outCount++
-            pendingInterp = true
-        } else if (hasTwoFrames && pendingInterp) {
-            // Thermal guard: saat suhu >= 43C, selang-seling skip frame sisipan agar tidak throttling
+            pendingInterp = !lastBypassed && hasTwoFrames
+        } else if (hasTwoFrames && pendingInterp && !cfg.passthrough) {
+            // Hanya sisipkan tepat 1 frame di titik tengah interval asli (20ms..48ms)
+            val gapMs = emaFrameGapNs / 1_000_000f
+            val sinceLastReal = nowNs - lastRealDrawNs
+            if (gapMs !in 19.5f..48.0f || sinceLastReal < (emaFrameGapNs * 0.42f).toLong()) {
+                return
+            }
             if (cfg.thermalGuard && thermalThrottle.get()) {
                 skipToggle = !skipToggle
                 if (skipToggle) {
@@ -335,7 +364,7 @@ class FgRenderer(
             inCount = 0
             outCount = 0
             statsStartNs = nowNs
-            onStats(inFps, outFps)
+            onStats(inFps, outFps, lastBypassed)
         }
     }
 
