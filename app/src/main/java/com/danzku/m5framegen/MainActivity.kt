@@ -65,15 +65,12 @@ class MainActivity : AppCompatActivity() {
                 put("inFps", FgService.lastInFps)
                 put("outFps", FgService.lastOutFps)
                 put("tempC", FgService.lastTempC.toDouble())
-                put("overlayOk", Settings.canDrawOverlays(this@MainActivity))
-                put("rootOk", RootShell.isRooted())
                 put("exclusionOk", FgService.exclusionOk)
+                put("rootOk", LayerHelper.checkRoot())
                 put("mode", cfg.mode)
-                put("passthrough", cfg.passthrough)
                 put("preset", cfg.preset)
+                put("passthrough", cfg.passthrough)
                 put("uiGuard", cfg.uiGuard)
-                put("autoTurbo", cfg.autoTurbo)
-                put("thermalGuard", cfg.thermalGuard)
                 put("showHud", cfg.showHud)
             }.toString()
         }
@@ -87,8 +84,6 @@ class MainActivity : AppCompatActivity() {
                     preset = o.optString("preset", "seimbang"),
                     passthrough = o.optBoolean("passthrough", false),
                     uiGuard = o.optBoolean("uiGuard", true),
-                    autoTurbo = o.optBoolean("autoTurbo", true),
-                    thermalGuard = o.optBoolean("thermalGuard", true),
                     showHud = o.optBoolean("showHud", true)
                 )
                 cfg.save(this@MainActivity)

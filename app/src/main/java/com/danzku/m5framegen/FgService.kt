@@ -26,13 +26,11 @@ import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.SurfaceControl
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class FgService : Service() {
@@ -47,8 +45,6 @@ class FgService : Service() {
     private var renderer: FgRenderer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val configRef = AtomicReference(FgConfig())
-    private val thermalThrottle = AtomicBoolean(false)
-    private var turboApplied = false
     private var lastTempText = "--°C"
     private var curScreenW = 0
     private var curScreenH = 0
@@ -65,30 +61,13 @@ class FgService : Service() {
     private val tempTicker = object : Runnable {
         override fun run() {
             if (!isRunning) return
-            Thread {
-                var tempVal = 0f
-                val r = RootShell.runOpt(this@FgService, "temps")
-                if (r.code == 0) {
-                    val map = r.stdout.lines()
-                        .mapNotNull { l -> val p = l.split("=", limit = 2); if (p.size == 2) p[0] to p[1] else null }
-                        .toMap()
-                    val c = map["temp_cpu"]?.toFloatOrNull() ?: 0f
-                    val b = map["temp_batt"]?.toFloatOrNull() ?: 0f
-                    tempVal = if (c > 1f) c else b
-                }
-                if (tempVal <= 1f) {
-                    val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                    val raw = bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-                    if (raw > 0) tempVal = raw / 10f
-                }
-                if (tempVal > 1f) {
-                    lastTempC = tempVal
-                    lastTempText = "%.1f°C".format(tempVal)
-                    val hot = configRef.get().thermalGuard && tempVal >= 43.0f
-                    thermalThrottle.set(hot)
-                }
-            }.start()
-            mainHandler.postDelayed(this, 2500L)
+            val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val raw = bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+            if (raw > 0) {
+                lastTempC = raw / 10f
+                lastTempText = "%.1f°C".format(lastTempC)
+            }
+            mainHandler.postDelayed(this, 3000L)
         }
     }
 
@@ -146,7 +125,7 @@ class FgService : Service() {
             }
             ACTION_RELOAD_CFG -> {
                 configRef.set(FgConfig.load(this))
-                hudView?.visibility = if (configRef.get().showHud) TextView.VISIBLE else TextView.GONE
+                hudView?.visibility = if (configRef.get().showHud) View.VISIBLE else View.GONE
                 return START_STICKY
             }
             ACTION_START -> {
@@ -168,53 +147,12 @@ class FgService : Service() {
         return START_STICKY
     }
 
-    /**
-     * Terapkan flag eSkipScreenshot (0x40) pada SurfaceControl milik SurfaceView
-     * agar VirtualDisplay tidak menangkap ulang overlay sendiri (memutus feedback loop).
-     */
-    private fun applySkipScreenshotOnSurface(sv: SurfaceView): Boolean {
-        return try {
-            val sc: SurfaceControl = sv.surfaceControl
-            val tx = SurfaceControl.Transaction()
-            var applied = false
-            try {
-                val m = tx.javaClass.getMethod("setSkipScreenshot", SurfaceControl::class.java, Boolean::class.javaPrimitiveType)
-                m.invoke(tx, sc, true)
-                applied = true
-            } catch (_: Exception) {
-                try {
-                    val m2 = tx.javaClass.getMethod(
-                        "setFlags",
-                        SurfaceControl::class.java,
-                        Int::class.javaPrimitiveType,
-                        Int::class.javaPrimitiveType
-                    )
-                    // SurfaceComposerClient::eSkipScreenshot = 0x00000040
-                    m2.invoke(tx, sc, 0x40, 0x40)
-                    applied = true
-                } catch (_: Exception) {}
-            }
-            if (applied) tx.apply()
-            tx.close()
-            applied
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     private fun startPipeline(resultCode: Int, data: Intent) {
         stopAll()
         isRunning = true
         exclusionOk = false
         val cfg = FgConfig.load(this)
         configRef.set(cfg)
-
-        if (cfg.autoTurbo) {
-            Thread {
-                val r = RootShell.runOpt(this, "gpu_on ${cfg.targetHz}")
-                turboApplied = (r.code == 0)
-            }.start()
-        }
 
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val mp = mpm.getMediaProjection(resultCode, data) ?: run {
@@ -258,7 +196,7 @@ class FgService : Service() {
 
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
-                exclusionOk = applySkipScreenshotOnSurface(sv)
+                exclusionOk = LayerHelper.applySkipScreenshot(sv)
                 val r = FgRenderer(
                     capW = capW,
                     capH = capH,
@@ -266,14 +204,12 @@ class FgService : Service() {
                     outW = curScreenW,
                     outH = curScreenH,
                     configRef = configRef,
-                    thermalThrottle = thermalThrottle,
                     onStats = { inFps, outFps, bypassed ->
                         lastInFps = inFps
                         lastOutFps = outFps
                         val modeTag = when {
                             configRef.get().passthrough -> " · 1:1"
                             bypassed -> " · BYP"
-                            thermalThrottle.get() -> " · COOL"
                             else -> ""
                         }
                         val exTag = if (exclusionOk) "EX:OK" else "EX:NO"
@@ -291,11 +227,6 @@ class FgService : Service() {
                             )
                         }
                     },
-                    onRenderThreadReady = { tid ->
-                        if (cfg.autoTurbo) {
-                            Thread { RootShell.runOpt(this@FgService, "boost $tid") }.start()
-                        }
-                    },
                     onError = {
                         mainHandler.post { stopSelf() }
                     }
@@ -306,7 +237,7 @@ class FgService : Service() {
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                 if (width > 0 && height > 0) {
-                    exclusionOk = applySkipScreenshotOnSurface(sv) || exclusionOk
+                    exclusionOk = LayerHelper.applySkipScreenshot(sv) || exclusionOk
                     val c = configRef.get()
                     val cw = ((width * c.captureScale).toInt() / 2) * 2
                     val ch = ((height * c.captureScale).toInt() / 2) * 2
@@ -379,7 +310,6 @@ class FgService : Service() {
     private fun stopAll() {
         isRunning = false
         exclusionOk = false
-        thermalThrottle.set(false)
         mainHandler.removeCallbacks(tempTicker)
         try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null
@@ -394,11 +324,6 @@ class FgService : Service() {
         hudView = null
         lastInFps = 0
         lastOutFps = 0
-
-        if (turboApplied) {
-            turboApplied = false
-            Thread { RootShell.runOpt(this, "gpu_off") }.start()
-        }
     }
 
     override fun onDestroy() {
@@ -425,8 +350,8 @@ class FgService : Service() {
         )
         return Notification.Builder(this, CH_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("M5 FrameGen v2.1 Aktif")
-            .setContentText("Non-blocking pacing + SurfaceControl exclusion")
+            .setContentTitle("M5 FrameGen v3.0 Aktif")
+            .setContentText("Pure Frame Generation (Mali-G57 MC2)")
             .setContentIntent(openPi)
             .addAction(Notification.Action.Builder(null, "Stop", stopPi).build())
             .setOngoing(true)

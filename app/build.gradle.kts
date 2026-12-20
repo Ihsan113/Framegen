@@ -11,8 +11,8 @@ android {
         applicationId = "com.danzku.m5framegen"
         minSdk = 28
         targetSdk = 33
-        versionCode = 3
-        versionName = "2.1.0-m5"
+        versionCode = 4
+        versionName = "3.0.0-m5"
     }
 
     buildTypes {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>M5 FrameGen v2.0</title>
+<title>M5 FrameGen v3.0</title>
 <style>
 :root{
   --bg:#070B12; --card:#0F172A; --card2:#17223B; --line:rgba(255,255,255,.08);
@@ -14,10 +14,10 @@ body{
   font-family:system-ui,-apple-system,Roboto,sans-serif;
   background:radial-gradient(circle at 85% 0%,rgba(0,229,160,.14),transparent 45%),
              radial-gradient(circle at 0% 15%,rgba(56,189,248,.11),transparent 40%),var(--bg);
-  color:var(--fg); min-height:100vh; padding:20px 16px 32px;
+  color:var(--fg); min-height:100vh; padding:22px 16px 32px;
 }
 .hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
-.hdr h1{font-size:21px;font-weight:800;letter-spacing:-.02em}
+.hdr h1{font-size:22px;font-weight:800;letter-spacing:-.02em}
 .hdr h1 span{color:var(--acc)}
 .hdr p{font-size:11.5px;color:var(--mut);margin-top:2px}
 .badge{font-size:11px;font-weight:700;padding:5px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card)}
@@ -69,7 +69,7 @@ body{
 }
 .sw.on::after{left:22px;background:#04130D}
 
-.foot{font-size:11.5px;color:var(--mut);line-height:1.5;text-align:center;margin-top:8px}
+.foot{font-size:11.5px;color:var(--mut);line-height:1.5;text-align:center;margin-top:10px}
 #toast{
   position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(16px);
   background:#1E293B;color:#fff;padding:9px 16px;border-radius:99px;font-size:12.5px;font-weight:600;
@@ -83,9 +83,9 @@ body{
 <div class="hdr">
   <div>
     <h1>M5 <span>FrameGen</span></h1>
-    <p>v2.1 · Anti-Loop & Timestamp Pacing · POCO M5</p>
+    <p>v3.0 · Pure Frame Gen · Mali-G57 MC2</p>
   </div>
-  <div class="badge" id="rootBadge">Checking</div>
+  <div class="badge" id="statusBadge">READY</div>
 </div>
 
 <div class="hero">
@@ -95,7 +95,7 @@ body{
       <div class="fps" id="fpsVal">-- → --<small>FPS</small></div>
     </div>
     <div class="temp">
-      <small>Suhu</small>
+      <small>Baterai</small>
       <span id="tempVal">--°C</span>
     </div>
   </div>
@@ -103,15 +103,15 @@ body{
 </div>
 
 <div class="card">
-  <h2>Target Refresh Rate</h2>
+  <h2>Mode Interpolasi</h2>
   <div class="seg" id="segMode">
-    <button data-v="30to60" onclick="setCfg('mode','30to60')">30 → 60 FPS (60Hz)</button>
-    <button data-v="45to90" onclick="setCfg('mode','45to90')">45 → 90 FPS (90Hz)</button>
+    <button data-v="30to60" onclick="setCfg('mode','30to60')">30 → 60 FPS</button>
+    <button data-v="45to90" onclick="setCfg('mode','45to90')">45 → 90 FPS</button>
   </div>
 </div>
 
 <div class="card">
-  <h2>Preset Kualitas (Mali-G57 MC2)</h2>
+  <h2>Kualitas Motion Vector</h2>
   <div class="seg" id="segPreset">
     <button data-v="adem" onclick="setCfg('preset','adem')">Adem</button>
     <button data-v="seimbang" onclick="setCfg('preset','seimbang')">Seimbang</button>
@@ -120,56 +120,42 @@ body{
 </div>
 
 <div class="card">
-  <h2>Optimasi Engine & Root Turbo</h2>
+  <h2>Pengaturan Frame Gen</h2>
   <div class="row">
     <div>
       <div class="lbl">Mode Passthrough (Uji 1:1)</div>
-      <div class="sub">Tes kecerahan & delay tanpa interpolasi</div>
+      <div class="sub">Cek kecerahan & delay tanpa interpolasi</div>
     </div>
     <div class="sw" id="swPass" onclick="toggleBool('passthrough')"></div>
   </div>
   <div class="row">
     <div>
       <div class="lbl">UI / HUD Static Guard</div>
-      <div class="sub">Jaga minimap, tombol & teks game tajam</div>
+      <div class="sub">Jaga minimap, tombol & teks tetap tajam</div>
     </div>
     <div class="sw on" id="swGuard" onclick="toggleBool('uiGuard')"></div>
   </div>
   <div class="row">
     <div>
-      <div class="lbl">Auto Root Turbo (MT6789)</div>
-      <div class="sub">Pin thread A76 + auto GPU lock saat Start/Stop</div>
-    </div>
-    <div class="sw on" id="swTurbo" onclick="toggleBool('autoTurbo')"></div>
-  </div>
-  <div class="row">
-    <div>
-      <div class="lbl">Thermal Guard (43°C)</div>
-      <div class="sub">Ringankan interpolasi otomatis saat panas</div>
-    </div>
-    <div class="sw on" id="swTherm" onclick="toggleBool('thermalGuard')"></div>
-  </div>
-  <div class="row">
-    <div>
       <div class="lbl">Floating FPS Pill</div>
-      <div class="sub">Indikator FPS & suhu yang bisa digeser</div>
+      <div class="sub">Indikator FPS & status eSkipScreenshot</div>
     </div>
     <div class="sw on" id="swHud" onclick="toggleBool('showHud')"></div>
   </div>
 </div>
 
-<div class="foot">100% gratis · tanpa lisensi · dioptimalkan untuk Helio G99 / Mali-G57 MC2</div>
+<div class="foot">Murni Frame Gen · tanpa GPU lock, CPU governor, SkiaGL, lisensi, maupun mod boot</div>
 <div id="toast"></div>
 
 <script>
-let cfg = { mode:'30to60', passthrough:false, preset:'seimbang', uiGuard:true, autoTurbo:true, thermalGuard:true, showHud:true };
+let cfg = { mode:'30to60', preset:'seimbang', passthrough:false, uiGuard:true, showHud:true };
 
 function toast(msg){
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(window._tt);
-  window._tt = setTimeout(()=>el.classList.remove('show'), 2200);
+  window._tt = setTimeout(()=>el.classList.remove('show'), 2000);
 }
 window.onToast = toast;
 
@@ -178,8 +164,6 @@ function render(){
   document.querySelectorAll('#segPreset button').forEach(b=>b.classList.toggle('on', b.dataset.v===cfg.preset));
   document.getElementById('swPass').classList.toggle('on', !!cfg.passthrough);
   document.getElementById('swGuard').classList.toggle('on', !!cfg.uiGuard);
-  document.getElementById('swTurbo').classList.toggle('on', !!cfg.autoTurbo);
-  document.getElementById('swTherm').classList.toggle('on', !!cfg.thermalGuard);
   document.getElementById('swHud').classList.toggle('on', !!cfg.showHud);
 }
 
@@ -201,11 +185,16 @@ function poll(){
   if(!window.M5) return;
   try{
     const s = JSON.parse(M5.getState());
-    cfg = { mode:s.mode, passthrough:!!s.passthrough, preset:s.preset, uiGuard:s.uiGuard, autoTurbo:s.autoTurbo, thermalGuard:s.thermalGuard, showHud:s.showHud };
+    cfg = { mode:s.mode, preset:s.preset, passthrough:!!s.passthrough, uiGuard:s.uiGuard, showHud:s.showHud };
     render();
-    const rb = document.getElementById('rootBadge');
-    rb.textContent = (s.rootOk ? 'Root' : 'Non-Root') + (s.running ? (s.exclusionOk ? ' · EX:OK' : ' · EX:NO') : '');
-    rb.className = 'badge ' + (s.rootOk ? 'ok' : 'no');
+    const sb = document.getElementById('statusBadge');
+    if(s.running){
+      sb.textContent = s.exclusionOk ? 'EX:OK' : 'EX:NO';
+      sb.className = 'badge ' + (s.exclusionOk ? 'ok' : 'no');
+    }else{
+      sb.textContent = s.rootOk ? 'ROOT OK' : 'READY';
+      sb.className = 'badge ' + (s.rootOk ? 'ok' : '');
+    }
     window.onFgState(s.running);
     document.getElementById('fpsVal').innerHTML = (s.running ? `${s.inFps} → ${s.outFps}` : '-- → --') + '<small>FPS</small>';
     document.getElementById('tempVal').textContent = (s.tempC && s.tempC > 1) ? s.tempC.toFixed(1)+'°C' : '--°C';

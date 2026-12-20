@@ -1,4 +1,4 @@
-name: Build M5FrameGen APK
+name: Build M5FrameGen v3.0 APK
 
 on:
   push:
@@ -36,5 +36,5 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: M5FrameGen-POCO-M5-debug
+          name: M5FrameGen-v3.0-debug
           path: app/build/outputs/apk/debug/*.apk

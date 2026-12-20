@@ -17,13 +17,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
-/**
- * Mesin Frame Generation v2.1 khusus POCO M5 (Mali-G57 MC2):
- *  - eglSwapInterval(0) (non-blocking) agar tidak double-stall saat VSync lewat
- *  - Frame pacing berbasis SurfaceTexture.getTimestamp() (bypass otomatis jika game >= 52 FPS di 60Hz)
- *  - GL_BLEND dimatikan penuh agar warna & brightness 100% asli
- *  - Mode Passthrough (1:1) untuk diagnosa warna, delay, dan feedback loop
- */
 class FgRenderer(
     private var capW: Int,
     private var capH: Int,
@@ -31,10 +24,8 @@ class FgRenderer(
     private var outW: Int,
     private var outH: Int,
     private val configRef: AtomicReference<FgConfig>,
-    private val thermalThrottle: AtomicBoolean,
     private val onStats: (inFps: Int, outFps: Int, bypassed: Boolean) -> Unit,
     private val onInputSurfaceReady: (Surface) -> Unit,
-    private val onRenderThreadReady: (tid: Int) -> Unit,
     private val onError: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
@@ -85,13 +76,11 @@ class FgRenderer(
     private var outCount = 0
     private var statsStartNs = 0L
 
-    // Timestamp-based pacing
     private var lastStTsNs = 0L
-    private var emaFrameGapNs = 33_333_333L // default 30 FPS
+    private var emaFrameGapNs = 33_333_333L
     private var lastRealDrawNs = 0L
     private var pendingInterp = false
     private var lastBypassed = false
-    private var skipToggle = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -110,7 +99,6 @@ class FgRenderer(
         handler = h
         h.post {
             try {
-                onRenderThreadReady(Process.myTid())
                 initEgl()
                 initGlResources()
                 statsStartNs = System.nanoTime()
@@ -172,17 +160,16 @@ class FgRenderer(
         }
         val cfg = configs[0]!!
 
-        val ctxAttr = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
-        eglContext = EGL14.eglCreateContext(eglDisplay, cfg, EGL14.EGL_NO_CONTEXT, ctxAttr, 0)
+        eglContext = EGL14.eglCreateContext(
+            eglDisplay, cfg, EGL14.EGL_NO_CONTEXT,
+            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0
+        )
         check(eglContext != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed" }
 
         eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, cfg, outSurface, intArrayOf(EGL14.EGL_NONE), 0)
         check(eglSurface != EGL14.EGL_NO_SURFACE) { "eglCreateWindowSurface failed" }
 
-        check(EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
-            "eglMakeCurrent failed"
-        }
-        // Non-blocking swap agar thread tidak pernah double-stall saat 1 frame lewat budget VSync
+        check(EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) { "eglMakeCurrent failed" }
         EGL14.eglSwapInterval(eglDisplay, 0)
     }
 
@@ -202,19 +189,16 @@ class FgRenderer(
 
         uOesTex = GLES30.glGetUniformLocation(progOes, "uTex")
         uOesMat = GLES30.glGetUniformLocation(progOes, "uTexMatrix")
-
         uMvCur = GLES30.glGetUniformLocation(progMv, "uCur")
         uMvPrev = GLES30.glGetUniformLocation(progMv, "uPrev")
         uMvGrid = GLES30.glGetUniformLocation(progMv, "uMvGrid")
         uMvTexelStep = GLES30.glGetUniformLocation(progMv, "uTexelStep")
-
         uIntPrev = GLES30.glGetUniformLocation(progInterp, "uPrev")
         uIntCur = GLES30.glGetUniformLocation(progInterp, "uCur")
         uIntMv = GLES30.glGetUniformLocation(progInterp, "uMv")
         uIntTexelStep = GLES30.glGetUniformLocation(progInterp, "uTexelStep")
         uIntT = GLES30.glGetUniformLocation(progInterp, "uT")
         uIntUiGuard = GLES30.glGetUniformLocation(progInterp, "uUiGuard")
-
         uPresTex = GLES30.glGetUniformLocation(progPresent, "uTex")
 
         val t = IntArray(1)
@@ -279,7 +263,6 @@ class FgRenderer(
             curIdx = 1 - curIdx
             inCount++
 
-            // Pass 1: OES -> RGB + Luma (di channel Alpha)
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frameFbo[curIdx])
             GLES30.glViewport(0, 0, capW, capH)
             GLES30.glUseProgram(progOes)
@@ -289,7 +272,6 @@ class FgRenderer(
             GLES30.glUniformMatrix4fv(uOesMat, 1, false, texMatrix, 0)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-            // Bypass interpolasi jika passthrough aktif ATAU game sudah lancar >= 52 FPS di mode 60Hz
             val highFpsBypass = (cfg.mode == "30to60" && emaFrameGapNs < 19_200_000L)
             lastBypassed = cfg.passthrough || highFpsBypass
 
@@ -310,7 +292,6 @@ class FgRenderer(
                 hasTwoFrames = true
             }
 
-            // Present real frame murni (alpha 1.0, tanpa blending)
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glViewport(0, 0, outW, outH)
             GLES30.glUseProgram(progPresent)
@@ -322,18 +303,10 @@ class FgRenderer(
             outCount++
             pendingInterp = !lastBypassed && hasTwoFrames
         } else if (hasTwoFrames && pendingInterp && !cfg.passthrough) {
-            // Hanya sisipkan tepat 1 frame di titik tengah interval asli (20ms..48ms)
             val gapMs = emaFrameGapNs / 1_000_000f
             val sinceLastReal = nowNs - lastRealDrawNs
             if (gapMs !in 19.5f..48.0f || sinceLastReal < (emaFrameGapNs * 0.42f).toLong()) {
                 return
-            }
-            if (cfg.thermalGuard && thermalThrottle.get()) {
-                skipToggle = !skipToggle
-                if (skipToggle) {
-                    pendingInterp = false
-                    return
-                }
             }
             val prevIdx = 1 - curIdx
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
@@ -378,7 +351,6 @@ class FgRenderer(
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, filter)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-
         GLES30.glGenFramebuffers(1, fbo, 0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0])
         GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, tex[0], 0)
