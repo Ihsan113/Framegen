@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -15,6 +17,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -32,29 +35,52 @@ import java.util.concurrent.atomic.AtomicReference
 class FgService : Service() {
 
     private var wm: WindowManager? = null
+    private var dmService: DisplayManager? = null
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var overlayView: SurfaceView? = null
+    private var overlayLp: WindowManager.LayoutParams? = null
     private var hudView: TextView? = null
     private var renderer: FgRenderer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val configRef = AtomicReference(FgConfig())
     private var lastTempText = "--°C"
+    private var curScreenW = 0
+    private var curScreenH = 0
+    private var curDpi = 0
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (isRunning) checkAndResize()
+        }
+    }
 
     private val tempTicker = object : Runnable {
         override fun run() {
             if (!isRunning) return
             Thread {
                 val r = RootShell.runTune(this@FgService, "temps")
+                var tempStr: String? = null
                 if (r.code == 0) {
                     val map = r.stdout.lines()
                         .mapNotNull { l -> val p = l.split("=", limit = 2); if (p.size == 2) p[0] to p[1] else null }
                         .toMap()
-                    val t = map["temp_cpu"]?.takeIf { it != "0" } ?: map["temp_batt"] ?: "--"
-                    lastTempText = "${t}°C"
+                    val c = map["temp_cpu"]?.toFloatOrNull() ?: 0f
+                    val b = map["temp_batt"]?.toFloatOrNull() ?: 0f
+                    if (c > 1f) tempStr = "%.1f°C".format(c)
+                    else if (b > 1f) tempStr = "%.1f°C".format(b)
                 }
+                if (tempStr == null) {
+                    // Fallback non-root: suhu baterai via BatteryManager
+                    val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val raw = bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+                    if (raw > 0) tempStr = "%.1f°C".format(raw / 10f)
+                }
+                lastTempText = tempStr ?: "--°C"
             }.start()
-            mainHandler.postDelayed(this, 3000L)
+            mainHandler.postDelayed(this, 2500L)
         }
     }
 
@@ -63,8 +89,44 @@ class FgService : Service() {
     override fun onCreate() {
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        dmService = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        dmService?.registerDisplayListener(displayListener, mainHandler)
         configRef.set(FgConfig.load(this))
         createNotificationChannel()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (isRunning) mainHandler.postDelayed({ checkAndResize() }, 120L)
+    }
+
+    private fun readMetrics(): Triple<Int, Int, Int> {
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm?.defaultDisplay?.getRealMetrics(dm)
+        return Triple(dm.widthPixels.coerceAtLeast(360), dm.heightPixels.coerceAtLeast(360), dm.densityDpi)
+    }
+
+    private fun checkAndResize() {
+        val (w, h, dpi) = readMetrics()
+        if (w == curScreenW && h == curScreenH) return
+        curScreenW = w
+        curScreenH = h
+        curDpi = dpi
+
+        val cfg = configRef.get()
+        val capW = ((w * cfg.captureScale).toInt() / 2) * 2
+        val capH = ((h * cfg.captureScale).toInt() / 2) * 2
+
+        overlayLp?.let { lp ->
+            lp.width = w
+            lp.height = h
+            overlayView?.let { v ->
+                try { wm?.updateViewLayout(v, lp) } catch (_: Exception) {}
+            }
+        }
+        try { virtualDisplay?.resize(capW, capH, dpi) } catch (_: Exception) {}
+        renderer?.resize(capW, capH, w, h)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -119,17 +181,15 @@ class FgService : Service() {
             }
         }, mainHandler)
 
-        val dm = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        wm?.defaultDisplay?.getRealMetrics(dm)
-        val screenW = dm.widthPixels.coerceAtLeast(360)
-        val screenH = dm.heightPixels.coerceAtLeast(640)
+        val (screenW, screenH, dpi) = readMetrics()
+        curScreenW = screenW
+        curScreenH = screenH
+        curDpi = dpi
         val capW = ((screenW * cfg.captureScale).toInt() / 2) * 2
         val capH = ((screenH * cfg.captureScale).toInt() / 2) * 2
-        val dpi = dm.densityDpi
 
         val sv = SurfaceView(this)
-        sv.holder.setFormat(PixelFormat.TRANSLUCENT)
+        sv.holder.setFormat(PixelFormat.OPAQUE)
         val lp = WindowManager.LayoutParams(
             screenW, screenH,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -138,12 +198,13 @@ class FgService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT
+            PixelFormat.OPAQUE
         )
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = 0
         lp.y = 0
-        sv.alpha = 0.99f
+        overlayLp = lp
+        sv.alpha = 1.0f
 
         sv.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
@@ -151,8 +212,8 @@ class FgService : Service() {
                     capW = capW,
                     capH = capH,
                     outSurface = holder.surface,
-                    outW = screenW,
-                    outH = screenH,
+                    outW = curScreenW,
+                    outH = curScreenH,
                     configRef = configRef,
                     onStats = { inFps, outFps ->
                         lastInFps = inFps
@@ -165,7 +226,7 @@ class FgService : Service() {
                         mainHandler.post {
                             virtualDisplay = projection?.createVirtualDisplay(
                                 "M5FrameGenCapture",
-                                capW, capH, dpi,
+                                capW, capH, curDpi,
                                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                                 inSurf, null, mainHandler
                             )
@@ -179,7 +240,16 @@ class FgService : Service() {
                 r.start()
             }
 
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                if (width > 0 && height > 0) {
+                    val c = configRef.get()
+                    val cw = ((width * c.captureScale).toInt() / 2) * 2
+                    val ch = ((height * c.captureScale).toInt() / 2) * 2
+                    try { virtualDisplay?.resize(cw, ch, curDpi) } catch (_: Exception) {}
+                    renderer?.resize(cw, ch, width, height)
+                }
+            }
+
             override fun surfaceDestroyed(holder: SurfaceHolder) {
                 renderer?.stop()
                 renderer = null
@@ -252,6 +322,7 @@ class FgService : Service() {
         projection = null
         try { overlayView?.let { wm?.removeView(it) } } catch (_: Exception) {}
         overlayView = null
+        overlayLp = null
         try { hudView?.let { wm?.removeView(it) } } catch (_: Exception) {}
         hudView = null
         lastInFps = 0
@@ -259,6 +330,7 @@ class FgService : Service() {
     }
 
     override fun onDestroy() {
+        dmService?.unregisterDisplayListener(displayListener)
         stopAll()
         super.onDestroy()
     }

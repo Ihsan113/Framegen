@@ -18,16 +18,14 @@ import kotlin.math.max
 
 /**
  * Mesin Frame Generation OpenGL ES 3.0 khusus POCO M5 (Mali-G57 MC2).
- * Mengambil frame dari SurfaceTexture (VirtualDisplay), menghitung motion vector
- * SAD 8x8 di resolusi luma yang sudah diperkecil, lalu menggambar frame sisipan
- * ke Surface overlay mengikuti VSync panel (60Hz / 90Hz).
+ * Mendukung resize / rotasi dinamis (portrait <-> landscape) tanpa restart service.
  */
 class FgRenderer(
-    private val capW: Int,
-    private val capH: Int,
+    private var capW: Int,
+    private var capH: Int,
     private val outSurface: Surface,
-    private val outW: Int,
-    private val outH: Int,
+    private var outW: Int,
+    private var outH: Int,
     private val configRef: AtomicReference<FgConfig>,
     private val onStats: (inFps: Int, outFps: Int) -> Unit,
     private val onInputSurfaceReady: (Surface) -> Unit,
@@ -46,13 +44,10 @@ class FgRenderer(
     private var inputSurface: Surface? = null
     private val texMatrix = FloatArray(16)
 
-    // Two RGB framebuffers (prev & cur)
     private val frameTex = IntArray(2)
     private val frameFbo = IntArray(2)
-    // Two Luma framebuffers (prev & cur)
     private val lumaTex = IntArray(2)
     private val lumaFbo = IntArray(2)
-    // Motion vector framebuffer
     private var mvTex = 0
     private var mvFbo = 0
 
@@ -64,14 +59,12 @@ class FgRenderer(
     private var hasTwoFrames = false
     private val frameAvailable = AtomicBoolean(false)
 
-    // Shader programs
     private var progOes = 0
     private var progLuma = 0
     private var progMv = 0
     private var progInterp = 0
     private var progPresent = 0
 
-    // Uniforms
     private var uOesTex = -1
     private var uOesMat = -1
     private var uLumaTex = -1
@@ -89,9 +82,6 @@ class FgRenderer(
     private var uPresTex = -1
 
     private var dummyVao = 0
-
-    private var lastFrameNs = 0L
-    private var prevFrameNs = 0L
     private var inCount = 0
     private var outCount = 0
     private var statsStartNs = 0L
@@ -126,6 +116,23 @@ class FgRenderer(
         }
     }
 
+    fun resize(newCapW: Int, newCapH: Int, newOutW: Int, newOutH: Int) {
+        val h = handler ?: return
+        h.post {
+            if (!running.get()) return@post
+            if (newCapW == capW && newCapH == capH && newOutW == outW && newOutH == outH) return@post
+            capW = newCapW
+            capH = newCapH
+            outW = newOutW
+            outH = newOutH
+            surfaceTexture?.setDefaultBufferSize(capW, capH)
+            destroyFbos()
+            createFbos()
+            hasTwoFrames = false
+            pendingInterp = false
+        }
+    }
+
     fun stop() {
         if (!running.getAndSet(false)) return
         val h = handler ?: return
@@ -149,7 +156,7 @@ class FgRenderer(
             EGL14.EGL_GREEN_SIZE, 8,
             EGL14.EGL_BLUE_SIZE, 8,
             EGL14.EGL_ALPHA_SIZE, 8,
-            EGL14.EGL_RENDERABLE_TYPE, 0x00000040, // EGL_OPENGL_ES3_BIT_KHR
+            EGL14.EGL_RENDERABLE_TYPE, 0x00000040,
             EGL14.EGL_NONE
         )
         val configs = arrayOfNulls<EGLConfig>(1)
@@ -204,7 +211,6 @@ class FgRenderer(
 
         uPresTex = GLES30.glGetUniformLocation(progPresent, "uTex")
 
-        // OES texture for MediaProjection VirtualDisplay
         val t = IntArray(1)
         GLES30.glGenTextures(1, t, 0)
         oesTex = t[0]
@@ -220,13 +226,15 @@ class FgRenderer(
         surfaceTexture = st
         inputSurface = Surface(st)
 
-        // Frame RGB FBOs (double buffer)
+        createFbos()
+    }
+
+    private fun createFbos() {
         for (i in 0..1) {
             val pair = createFbo(capW, capH, GLES30.GL_RGBA, GLES30.GL_RGBA, GLES30.GL_LINEAR)
             frameFbo[i] = pair.first
             frameTex[i] = pair.second
         }
-
         val div = max(2, configRef.get().quality)
         lumaW = max(16, capW / div)
         lumaH = max(16, capH / div)
@@ -243,6 +251,17 @@ class FgRenderer(
         mvTex = mvPair.second
     }
 
+    private fun destroyFbos() {
+        GLES30.glDeleteFramebuffers(2, frameFbo, 0)
+        GLES30.glDeleteTextures(2, frameTex, 0)
+        GLES30.glDeleteFramebuffers(2, lumaFbo, 0)
+        GLES30.glDeleteTextures(2, lumaTex, 0)
+        if (mvFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(mvFbo), 0)
+        if (mvTex != 0) GLES30.glDeleteTextures(1, intArrayOf(mvTex), 0)
+        mvFbo = 0
+        mvTex = 0
+    }
+
     private fun renderTick(nowNs: Long) {
         val cfg = configRef.get()
         GLES30.glBindVertexArray(dummyVao)
@@ -254,11 +273,8 @@ class FgRenderer(
 
             val prevIdx = curIdx
             curIdx = 1 - curIdx
-            prevFrameNs = lastFrameNs
-            lastFrameNs = nowNs
             inCount++
 
-            // Pass 1: Blit OES -> frameFbo[curIdx]
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frameFbo[curIdx])
             GLES30.glViewport(0, 0, capW, capH)
             GLES30.glUseProgram(progOes)
@@ -268,7 +284,6 @@ class FgRenderer(
             GLES30.glUniformMatrix4fv(uOesMat, 1, false, texMatrix, 0)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-            // Pass 2: Downsample -> Luma
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, lumaFbo[curIdx])
             GLES30.glViewport(0, 0, lumaW, lumaH)
             GLES30.glUseProgram(progLuma)
@@ -279,7 +294,6 @@ class FgRenderer(
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
             if (hasTwoFrames) {
-                // Pass 3: Block Matching SAD 8x8 -> mvFbo
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, mvFbo)
                 GLES30.glViewport(0, 0, mvW, mvH)
                 GLES30.glUseProgram(progMv)
@@ -295,7 +309,6 @@ class FgRenderer(
                 hasTwoFrames = true
             }
 
-            // Present real frame directly
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glViewport(0, 0, outW, outH)
             GLES30.glUseProgram(progPresent)
@@ -307,7 +320,6 @@ class FgRenderer(
             outCount++
             pendingInterp = true
         } else if (hasTwoFrames && pendingInterp) {
-            // Tidak ada frame baru di VSync ini -> gambar 1 frame sisipan (uT = 0.5)
             val prevIdx = 1 - curIdx
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glViewport(0, 0, outW, outH)
@@ -387,6 +399,7 @@ class FgRenderer(
 
     private fun releaseGl() {
         try {
+            destroyFbos()
             inputSurface?.release()
             surfaceTexture?.release()
             inputSurface = null
