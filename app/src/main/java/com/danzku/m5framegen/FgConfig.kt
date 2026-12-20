@@ -3,38 +3,51 @@ package com.danzku.m5framegen
 import android.content.Context
 
 data class FgConfig(
-    val mode: String = "30to60",       // "30to60", "45to90", "auto"
-    val quality: Int = 4,              // Luma/MV downscale divisor: 6 (Hemat), 4 (Seimbang), 3 (Tajam)
-    val uiGuard: Boolean = true,       // Jaga teks/UI statis agar minim ghosting
-    val showHud: Boolean = true,       // Tampilkan pill FPS & suhu
-    val captureScale: Float = 0.75f    // Skala resolusi buffer capture untuk meringankan Mali-G57 MC2
+    val mode: String = "30to60",       // "30to60" (60Hz), "45to90" (90Hz)
+    val preset: String = "seimbang",   // "adem", "seimbang", "tajam"
+    val uiGuard: Boolean = true,       // Jaga teks/HUD statis minim ghosting
+    val autoTurbo: Boolean = true,     // Root: pin thread A76 + auto GPU lock MT6789
+    val thermalGuard: Boolean = true,  // Kurangi beban otomatis jika suhu >= 43°C
+    val showHud: Boolean = true        // Pill FPS & suhu mengambang
 ) {
-    val targetOutFps: Int
-        get() = when (mode) {
-            "45to90" -> 90
-            "auto" -> 90
-            else -> 60
+    val targetHz: Int
+        get() = if (mode == "45to90") 90 else 60
+
+    val captureScale: Float
+        get() = when (preset) {
+            "adem" -> 0.60f
+            "tajam" -> 0.85f
+            else -> 0.75f
+        }
+
+    val mvDivisor: Int
+        get() = when (preset) {
+            "adem" -> 6
+            "tajam" -> 3
+            else -> 4
         }
 
     fun save(ctx: Context) {
-        ctx.getSharedPreferences("m5_fg_prefs", Context.MODE_PRIVATE).edit()
+        ctx.getSharedPreferences("m5_fg_v2", Context.MODE_PRIVATE).edit()
             .putString("mode", mode)
-            .putInt("quality", quality)
+            .putString("preset", preset)
             .putBoolean("uiGuard", uiGuard)
+            .putBoolean("autoTurbo", autoTurbo)
+            .putBoolean("thermalGuard", thermalGuard)
             .putBoolean("showHud", showHud)
-            .putFloat("captureScale", captureScale)
             .apply()
     }
 
     companion object {
         fun load(ctx: Context): FgConfig {
-            val p = ctx.getSharedPreferences("m5_fg_prefs", Context.MODE_PRIVATE)
+            val p = ctx.getSharedPreferences("m5_fg_v2", Context.MODE_PRIVATE)
             return FgConfig(
                 mode = p.getString("mode", "30to60") ?: "30to60",
-                quality = p.getInt("quality", 4),
+                preset = p.getString("preset", "seimbang") ?: "seimbang",
                 uiGuard = p.getBoolean("uiGuard", true),
-                showHud = p.getBoolean("showHud", true),
-                captureScale = p.getFloat("captureScale", 0.75f)
+                autoTurbo = p.getBoolean("autoTurbo", true),
+                thermalGuard = p.getBoolean("thermalGuard", true),
+                showHud = p.getBoolean("showHud", true)
             )
         }
     }

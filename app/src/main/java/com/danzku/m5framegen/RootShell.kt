@@ -10,7 +10,7 @@ data class ShellResult(val code: Int, val stdout: String, val stderr: String)
 
 object RootShell {
 
-    fun exec(command: String, timeoutSec: Long = 10): ShellResult {
+    fun exec(command: String, timeoutSec: Long = 8): ShellResult {
         return try {
             val pb = ProcessBuilder("su", "-c", command)
             val proc = pb.start()
@@ -51,20 +51,20 @@ object RootShell {
     }
 
     fun isRooted(): Boolean {
-        val r = exec("id -u", 4)
+        val r = exec("id -u", 3)
         return r.code == 0 && r.stdout.trim() == "0"
     }
 
-    fun ensureScript(ctx: Context): File {
-        val dst = File(ctx.filesDir, "m5_tune.sh")
-        ctx.assets.open("scripts/m5_tune.sh").use { input ->
+    private fun ensureScript(ctx: Context): File {
+        val dst = File(ctx.filesDir, "m5_opt.sh")
+        ctx.assets.open("scripts/m5_opt.sh").use { input ->
             dst.outputStream().use { output -> input.copyTo(output) }
         }
         dst.setExecutable(true, false)
         return dst
     }
 
-    fun runTune(ctx: Context, args: String): ShellResult {
+    fun runOpt(ctx: Context, args: String): ShellResult {
         val script = ensureScript(ctx)
         return exec("sh '${script.absolutePath}' $args")
     }

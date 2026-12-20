@@ -10,6 +10,7 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Process
 import android.view.Choreographer
 import android.view.Surface
 import java.util.concurrent.atomic.AtomicBoolean
@@ -17,8 +18,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
 /**
- * Mesin Frame Generation OpenGL ES 3.0 khusus POCO M5 (Mali-G57 MC2).
- * Mendukung resize / rotasi dinamis (portrait <-> landscape) tanpa restart service.
+ * Mesin Frame Generation v2.0 (Zero-Waste GLSL ES 3.0) khusus POCO M5 (Mali-G57 MC2).
+ * Tidak lagi memakai FBO luma terpisah: luminance dipack langsung ke channel Alpha Pass 1.
  */
 class FgRenderer(
     private var capW: Int,
@@ -27,8 +28,10 @@ class FgRenderer(
     private var outW: Int,
     private var outH: Int,
     private val configRef: AtomicReference<FgConfig>,
+    private val thermalThrottle: AtomicBoolean,
     private val onStats: (inFps: Int, outFps: Int) -> Unit,
     private val onInputSurfaceReady: (Surface) -> Unit,
+    private val onRenderThreadReady: (tid: Int) -> Unit,
     private val onError: (String) -> Unit
 ) {
     private val running = AtomicBoolean(false)
@@ -44,39 +47,33 @@ class FgRenderer(
     private var inputSurface: Surface? = null
     private val texMatrix = FloatArray(16)
 
+    // Hanya 2 frame RGB+Luma (A8) dan 1 MV map!
     private val frameTex = IntArray(2)
     private val frameFbo = IntArray(2)
-    private val lumaTex = IntArray(2)
-    private val lumaFbo = IntArray(2)
     private var mvTex = 0
     private var mvFbo = 0
 
-    private var lumaW = 1
-    private var lumaH = 1
-    private var mvW = 1
-    private var mvH = 1
+    private var mvW = 16
+    private var mvH = 16
     private var curIdx = 0
     private var hasTwoFrames = false
     private val frameAvailable = AtomicBoolean(false)
 
     private var progOes = 0
-    private var progLuma = 0
     private var progMv = 0
     private var progInterp = 0
     private var progPresent = 0
 
     private var uOesTex = -1
     private var uOesMat = -1
-    private var uLumaTex = -1
-    private var uLumaTexel = -1
     private var uMvCur = -1
     private var uMvPrev = -1
-    private var uMvSize = -1
+    private var uMvGrid = -1
+    private var uMvTexelStep = -1
     private var uIntPrev = -1
     private var uIntCur = -1
     private var uIntMv = -1
-    private var uIntLS = -1
-    private var uIntBN = -1
+    private var uIntTexelStep = -1
     private var uIntT = -1
     private var uIntUiGuard = -1
     private var uPresTex = -1
@@ -86,6 +83,7 @@ class FgRenderer(
     private var outCount = 0
     private var statsStartNs = 0L
     private var pendingInterp = false
+    private var skipToggle = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -97,13 +95,14 @@ class FgRenderer(
 
     fun start() {
         if (running.getAndSet(true)) return
-        val ht = HandlerThread("M5FgGL", Thread.MAX_PRIORITY)
+        val ht = HandlerThread("M5FgGL", Process.THREAD_PRIORITY_DISPLAY)
         ht.start()
         thread = ht
         val h = Handler(ht.looper)
         handler = h
         h.post {
             try {
+                onRenderThreadReady(Process.myTid())
                 initEgl()
                 initGlResources()
                 statsStartNs = System.nanoTime()
@@ -137,9 +136,7 @@ class FgRenderer(
         if (!running.getAndSet(false)) return
         val h = handler ?: return
         h.post {
-            try {
-                Choreographer.getInstance().removeFrameCallback(frameCallback)
-            } catch (_: Exception) {}
+            try { Choreographer.getInstance().removeFrameCallback(frameCallback) } catch (_: Exception) {}
             releaseGl()
             thread?.quitSafely()
         }
@@ -170,8 +167,7 @@ class FgRenderer(
         eglContext = EGL14.eglCreateContext(eglDisplay, cfg, EGL14.EGL_NO_CONTEXT, ctxAttr, 0)
         check(eglContext != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed" }
 
-        val surfAttr = intArrayOf(EGL14.EGL_NONE)
-        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, cfg, outSurface, surfAttr, 0)
+        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, cfg, outSurface, intArrayOf(EGL14.EGL_NONE), 0)
         check(eglSurface != EGL14.EGL_NO_SURFACE) { "eglCreateWindowSurface failed" }
 
         check(EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
@@ -185,8 +181,7 @@ class FgRenderer(
         GLES30.glGenVertexArrays(1, vaos, 0)
         dummyVao = vaos[0]
 
-        progOes = linkProgram(FgShaders.VS_FULLSCREEN, FgShaders.FS_OES_BLIT)
-        progLuma = linkProgram(FgShaders.VS_FULLSCREEN, FgShaders.FS_LUMA_DOWN)
+        progOes = linkProgram(FgShaders.VS_FULLSCREEN, FgShaders.FS_OES_BLIT_LUMA)
         progMv = linkProgram(FgShaders.VS_FULLSCREEN, FgShaders.FS_MV_SAD)
         progInterp = linkProgram(FgShaders.VS_FULLSCREEN, FgShaders.FS_INTERP)
         progPresent = linkProgram(FgShaders.VS_FULLSCREEN, FgShaders.FS_PRESENT)
@@ -194,18 +189,15 @@ class FgRenderer(
         uOesTex = GLES30.glGetUniformLocation(progOes, "uTex")
         uOesMat = GLES30.glGetUniformLocation(progOes, "uTexMatrix")
 
-        uLumaTex = GLES30.glGetUniformLocation(progLuma, "uTex")
-        uLumaTexel = GLES30.glGetUniformLocation(progLuma, "uTexel")
-
         uMvCur = GLES30.glGetUniformLocation(progMv, "uCur")
         uMvPrev = GLES30.glGetUniformLocation(progMv, "uPrev")
-        uMvSize = GLES30.glGetUniformLocation(progMv, "uSize")
+        uMvGrid = GLES30.glGetUniformLocation(progMv, "uMvGrid")
+        uMvTexelStep = GLES30.glGetUniformLocation(progMv, "uTexelStep")
 
         uIntPrev = GLES30.glGetUniformLocation(progInterp, "uPrev")
         uIntCur = GLES30.glGetUniformLocation(progInterp, "uCur")
         uIntMv = GLES30.glGetUniformLocation(progInterp, "uMv")
-        uIntLS = GLES30.glGetUniformLocation(progInterp, "uLS")
-        uIntBN = GLES30.glGetUniformLocation(progInterp, "uBN")
+        uIntTexelStep = GLES30.glGetUniformLocation(progInterp, "uTexelStep")
         uIntT = GLES30.glGetUniformLocation(progInterp, "uT")
         uIntUiGuard = GLES30.glGetUniformLocation(progInterp, "uUiGuard")
 
@@ -235,18 +227,11 @@ class FgRenderer(
             frameFbo[i] = pair.first
             frameTex[i] = pair.second
         }
-        val div = max(2, configRef.get().quality)
-        lumaW = max(16, capW / div)
-        lumaH = max(16, capH / div)
-        mvW = max(2, (lumaW + 7) / 8)
-        mvH = max(2, (lumaH + 7) / 8)
-
-        for (i in 0..1) {
-            val pair = createFbo(lumaW, lumaH, GLES30.GL_R8, GLES30.GL_RED, GLES30.GL_NEAREST)
-            lumaFbo[i] = pair.first
-            lumaTex[i] = pair.second
-        }
-        val mvPair = createFbo(mvW, mvH, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_NEAREST)
+        val div = max(2, configRef.get().mvDivisor)
+        mvW = max(12, capW / (div * 4))
+        mvH = max(12, capH / (div * 4))
+        // GL_LINEAR agar shader interpolasi dapat smooth bilinear MV gratis dari hardware Mali-G57!
+        val mvPair = createFbo(mvW, mvH, GLES30.GL_RGBA8, GLES30.GL_RGBA, GLES30.GL_LINEAR)
         mvFbo = mvPair.first
         mvTex = mvPair.second
     }
@@ -254,8 +239,6 @@ class FgRenderer(
     private fun destroyFbos() {
         GLES30.glDeleteFramebuffers(2, frameFbo, 0)
         GLES30.glDeleteTextures(2, frameTex, 0)
-        GLES30.glDeleteFramebuffers(2, lumaFbo, 0)
-        GLES30.glDeleteTextures(2, lumaTex, 0)
         if (mvFbo != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(mvFbo), 0)
         if (mvTex != 0) GLES30.glDeleteTextures(1, intArrayOf(mvTex), 0)
         mvFbo = 0
@@ -275,6 +258,7 @@ class FgRenderer(
             curIdx = 1 - curIdx
             inCount++
 
+            // Pass 1: OES -> RGB + Luma (di channel Alpha)
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frameFbo[curIdx])
             GLES30.glViewport(0, 0, capW, capH)
             GLES30.glUseProgram(progOes)
@@ -284,31 +268,25 @@ class FgRenderer(
             GLES30.glUniformMatrix4fv(uOesMat, 1, false, texMatrix, 0)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, lumaFbo[curIdx])
-            GLES30.glViewport(0, 0, lumaW, lumaH)
-            GLES30.glUseProgram(progLuma)
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frameTex[curIdx])
-            GLES30.glUniform1i(uLumaTex, 0)
-            GLES30.glUniform2f(uLumaTexel, 1f / capW, 1f / capH)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-
             if (hasTwoFrames) {
+                // Pass 2: Block Matching SAD langsung dari channel .a
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, mvFbo)
                 GLES30.glViewport(0, 0, mvW, mvH)
                 GLES30.glUseProgram(progMv)
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, lumaTex[curIdx])
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frameTex[curIdx])
                 GLES30.glUniform1i(uMvCur, 0)
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, lumaTex[prevIdx])
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, frameTex[prevIdx])
                 GLES30.glUniform1i(uMvPrev, 1)
-                GLES30.glUniform2i(uMvSize, lumaW, lumaH)
+                GLES30.glUniform2f(uMvGrid, mvW.toFloat(), mvH.toFloat())
+                GLES30.glUniform2f(uMvTexelStep, cfg.mvDivisor.toFloat() / capW, cfg.mvDivisor.toFloat() / capH)
                 GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
             } else {
                 hasTwoFrames = true
             }
 
+            // Present real frame
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glViewport(0, 0, outW, outH)
             GLES30.glUseProgram(progPresent)
@@ -320,6 +298,14 @@ class FgRenderer(
             outCount++
             pendingInterp = true
         } else if (hasTwoFrames && pendingInterp) {
+            // Thermal guard: saat suhu >= 43C, selang-seling skip frame sisipan agar tidak throttling
+            if (cfg.thermalGuard && thermalThrottle.get()) {
+                skipToggle = !skipToggle
+                if (skipToggle) {
+                    pendingInterp = false
+                    return
+                }
+            }
             val prevIdx = 1 - curIdx
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
             GLES30.glViewport(0, 0, outW, outH)
@@ -333,8 +319,7 @@ class FgRenderer(
             GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, mvTex)
             GLES30.glUniform1i(uIntMv, 2)
-            GLES30.glUniform2f(uIntLS, lumaW.toFloat(), lumaH.toFloat())
-            GLES30.glUniform2i(uIntBN, mvW, mvH)
+            GLES30.glUniform2f(uIntTexelStep, cfg.mvDivisor.toFloat() / capW, cfg.mvDivisor.toFloat() / capH)
             GLES30.glUniform1f(uIntT, 0.5f)
             GLES30.glUniform1f(uIntUiGuard, if (cfg.uiGuard) 1f else 0f)
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)

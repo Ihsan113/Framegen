@@ -30,6 +30,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
 import android.widget.TextView
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class FgService : Service() {
@@ -44,6 +45,8 @@ class FgService : Service() {
     private var renderer: FgRenderer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val configRef = AtomicReference(FgConfig())
+    private val thermalThrottle = AtomicBoolean(false)
+    private var turboApplied = false
     private var lastTempText = "--°C"
     private var curScreenW = 0
     private var curScreenH = 0
@@ -61,24 +64,27 @@ class FgService : Service() {
         override fun run() {
             if (!isRunning) return
             Thread {
-                val r = RootShell.runTune(this@FgService, "temps")
-                var tempStr: String? = null
+                var tempVal = 0f
+                val r = RootShell.runOpt(this@FgService, "temps")
                 if (r.code == 0) {
                     val map = r.stdout.lines()
                         .mapNotNull { l -> val p = l.split("=", limit = 2); if (p.size == 2) p[0] to p[1] else null }
                         .toMap()
                     val c = map["temp_cpu"]?.toFloatOrNull() ?: 0f
                     val b = map["temp_batt"]?.toFloatOrNull() ?: 0f
-                    if (c > 1f) tempStr = "%.1f°C".format(c)
-                    else if (b > 1f) tempStr = "%.1f°C".format(b)
+                    tempVal = if (c > 1f) c else b
                 }
-                if (tempStr == null) {
-                    // Fallback non-root: suhu baterai via BatteryManager
+                if (tempVal <= 1f) {
                     val bi = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                     val raw = bi?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-                    if (raw > 0) tempStr = "%.1f°C".format(raw / 10f)
+                    if (raw > 0) tempVal = raw / 10f
                 }
-                lastTempText = tempStr ?: "--°C"
+                if (tempVal > 1f) {
+                    lastTempC = tempVal
+                    lastTempText = "%.1f°C".format(tempVal)
+                    val hot = configRef.get().thermalGuard && tempVal >= 43.0f
+                    thermalThrottle.set(hot)
+                }
             }.start()
             mainHandler.postDelayed(this, 2500L)
         }
@@ -97,7 +103,7 @@ class FgService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (isRunning) mainHandler.postDelayed({ checkAndResize() }, 120L)
+        if (isRunning) mainHandler.postDelayed({ checkAndResize() }, 100L)
     }
 
     private fun readMetrics(): Triple<Int, Int, Int> {
@@ -166,6 +172,14 @@ class FgService : Service() {
         val cfg = FgConfig.load(this)
         configRef.set(cfg)
 
+        // Root Turbo Auto-On saat Frame Gen mulai
+        if (cfg.autoTurbo) {
+            Thread {
+                val r = RootShell.runOpt(this, "gpu_on ${cfg.targetHz}")
+                turboApplied = (r.code == 0)
+            }.start()
+        }
+
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val mp = mpm.getMediaProjection(resultCode, data) ?: run {
             stopSelf()
@@ -203,6 +217,8 @@ class FgService : Service() {
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = 0
         lp.y = 0
+        // Coba aktifkan private flag skip-screenshot agar VirtualDisplay mengurangi feedback loop
+        tryApplySkipScreenshot(lp)
         overlayLp = lp
         sv.alpha = 1.0f
 
@@ -215,11 +231,13 @@ class FgService : Service() {
                     outW = curScreenW,
                     outH = curScreenH,
                     configRef = configRef,
+                    thermalThrottle = thermalThrottle,
                     onStats = { inFps, outFps ->
                         lastInFps = inFps
                         lastOutFps = outFps
+                        val guardTag = if (thermalThrottle.get()) " · COOL" else ""
                         mainHandler.post {
-                            hudView?.text = "FG ${inFps}→${outFps} FPS · $lastTempText"
+                            hudView?.text = "FG ${inFps}→${outFps} FPS · $lastTempText$guardTag"
                         }
                     },
                     onInputSurfaceReady = { inSurf ->
@@ -230,6 +248,11 @@ class FgService : Service() {
                                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                                 inSurf, null, mainHandler
                             )
+                        }
+                    },
+                    onRenderThreadReady = { tid ->
+                        if (cfg.autoTurbo) {
+                            Thread { RootShell.runOpt(this@FgService, "boost $tid") }.start()
                         }
                     },
                     onError = {
@@ -262,6 +285,15 @@ class FgService : Service() {
         mainHandler.post(tempTicker)
     }
 
+    private fun tryApplySkipScreenshot(lp: WindowManager.LayoutParams) {
+        try {
+            val f = WindowManager.LayoutParams::class.java.getField("privateFlags")
+            val cur = f.getInt(lp)
+            // PRIVATE_FLAG_IS_ROUNDED_CORNERS_OVERLAY / skip flags differ per ROM, try safely
+            f.setInt(lp, cur or 0x00000010)
+        } catch (_: Exception) {}
+    }
+
     private fun addHudPill(visible: Boolean) {
         val tv = TextView(this).apply {
             text = "FG --→-- FPS · --°C"
@@ -286,6 +318,7 @@ class FgService : Service() {
         lp.gravity = Gravity.TOP or Gravity.START
         lp.x = 24
         lp.y = 90
+        tryApplySkipScreenshot(lp)
 
         var startX = 0
         var startY = 0
@@ -313,6 +346,7 @@ class FgService : Service() {
 
     private fun stopAll() {
         isRunning = false
+        thermalThrottle.set(false)
         mainHandler.removeCallbacks(tempTicker)
         try { virtualDisplay?.release() } catch (_: Exception) {}
         virtualDisplay = null
@@ -327,6 +361,11 @@ class FgService : Service() {
         hudView = null
         lastInFps = 0
         lastOutFps = 0
+
+        if (turboApplied) {
+            turboApplied = false
+            Thread { RootShell.runOpt(this, "gpu_off") }.start()
+        }
     }
 
     override fun onDestroy() {
@@ -353,8 +392,8 @@ class FgService : Service() {
         )
         return Notification.Builder(this, CH_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("M5 FrameGen Aktif")
-            .setContentText("Interpolasi OpenGL ES 3.0 berjalan (POCO M5)")
+            .setContentTitle("M5 FrameGen v2.0 Aktif")
+            .setContentText("Zero-Waste GLSL + Root Turbo (POCO M5)")
             .setContentIntent(openPi)
             .addAction(Notification.Action.Builder(null, "Stop", stopPi).build())
             .setOngoing(true)
@@ -373,5 +412,6 @@ class FgService : Service() {
         @Volatile var isRunning = false
         @Volatile var lastInFps = 0
         @Volatile var lastOutFps = 0
+        @Volatile var lastTempC = 0f
     }
 }

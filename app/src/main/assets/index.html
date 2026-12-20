@@ -3,244 +3,159 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>M5 FrameGen</title>
+<title>M5 FrameGen v2.0</title>
 <style>
 :root{
-  --bg:#090D16; --card:#111827; --card2:#172033; --line:rgba(255,255,255,.08);
-  --fg:#F1F5F9; --mut:#94A3B8; --acc:#00E5A0; --acc2:#38BDF8; --warn:#FBBF24; --bad:#FB7185;
+  --bg:#070B12; --card:#0F172A; --card2:#17223B; --line:rgba(255,255,255,.08);
+  --fg:#F8FAFC; --mut:#94A3B8; --acc:#00E5A0; --acc2:#38BDF8; --warn:#FBBF24; --bad:#FB7185;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
 body{
   font-family:system-ui,-apple-system,Roboto,sans-serif;
-  background:radial-gradient(circle at 80% 0%,rgba(0,229,160,.12),transparent 42%),
-             radial-gradient(circle at 10% 10%,rgba(56,189,248,.10),transparent 38%),var(--bg);
-  color:var(--fg); min-height:100vh; padding:18px 16px 86px;
+  background:radial-gradient(circle at 85% 0%,rgba(0,229,160,.14),transparent 45%),
+             radial-gradient(circle at 0% 15%,rgba(56,189,248,.11),transparent 40%),var(--bg);
+  color:var(--fg); min-height:100vh; padding:20px 16px 32px;
 }
 .hdr{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
-.brand h1{font-size:20px;font-weight:800;letter-spacing:-.02em}
-.brand h1 span{color:var(--acc)}
-.brand p{font-size:11.5px;color:var(--mut);margin-top:2px}
+.hdr h1{font-size:21px;font-weight:800;letter-spacing:-.02em}
+.hdr h1 span{color:var(--acc)}
+.hdr p{font-size:11.5px;color:var(--mut);margin-top:2px}
 .badge{font-size:11px;font-weight:700;padding:5px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card)}
-.badge.ok{color:var(--acc);border-color:rgba(0,229,160,.35);background:rgba(0,229,160,.1)}
-.badge.no{color:var(--warn);border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.1)}
+.badge.ok{color:var(--acc);border-color:rgba(0,229,160,.38);background:rgba(0,229,160,.12)}
+.badge.no{color:var(--warn);border-color:rgba(251,191,36,.35);background:rgba(251,191,36,.10)}
 
 .hero{
-  background:linear-gradient(145deg,#131D30,#0D1422);
-  border:1px solid var(--line); border-radius:20px; padding:18px; margin-bottom:14px;
+  background:linear-gradient(155deg,#131F36,#0B1220);
+  border:1px solid var(--line); border-radius:22px; padding:18px; margin-bottom:14px;
 }
-.hero-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
-.fps-big{font-size:32px;font-weight:800;letter-spacing:-.03em;color:var(--acc)}
-.fps-big small{font-size:13px;color:var(--mut);font-weight:600;margin-left:4px}
+.hero-stats{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:16px}
+.fps{font-size:34px;font-weight:800;letter-spacing:-.03em;color:var(--acc);line-height:1}
+.fps small{font-size:13px;color:var(--mut);font-weight:600;margin-left:4px}
+.temp{font-size:15px;font-weight:700;color:var(--acc2);text-align:right}
+.temp small{display:block;font-size:10.5px;color:var(--mut);font-weight:600;text-transform:uppercase}
 .btn-main{
-  width:100%; border:none; border-radius:14px; padding:14px; font-size:15px; font-weight:800;
-  background:linear-gradient(135deg,var(--acc),#05B883); color:#05130E;
+  width:100%; border:none; border-radius:15px; padding:15px; font-size:15.5px; font-weight:800;
+  background:linear-gradient(135deg,var(--acc),#05B883); color:#04130D;
   cursor:pointer; transition:transform .12s;
 }
 .btn-main:active{transform:scale(.98)}
 .btn-main.stop{background:linear-gradient(135deg,#FB7185,#E11D48);color:#fff}
 
 .card{
-  background:var(--card); border:1px solid var(--line); border-radius:16px;
+  background:var(--card); border:1px solid var(--line); border-radius:18px;
   padding:14px; margin-bottom:12px;
 }
-.card h2{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin-bottom:10px}
-.row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.05)}
-.row:last-child{border-bottom:none;padding-bottom:0}
-.row-lbl{font-size:13.5px;font-weight:600}
-.row-sub{font-size:11.5px;color:var(--mut);margin-top:2px}
-
-.seg{display:flex;gap:6px;background:#0B111E;padding:4px;border-radius:12px;border:1px solid var(--line);margin-top:8px}
+.card h2{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);margin-bottom:10px}
+.seg{display:flex;gap:6px;background:#080D17;padding:4px;border-radius:12px;border:1px solid var(--line)}
 .seg button{
-  flex:1;border:none;background:transparent;color:var(--mut);font-size:12px;font-weight:700;
-  padding:8px 6px;border-radius:9px;cursor:pointer;
+  flex:1;border:none;background:transparent;color:var(--mut);font-size:12.5px;font-weight:700;
+  padding:9px 6px;border-radius:9px;cursor:pointer;
 }
 .seg button.on{background:var(--card2);color:var(--acc);box-shadow:0 0 0 1px rgba(0,229,160,.3)}
 
+.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.05)}
+.row:last-child{border-bottom:none;padding-bottom:2px}
+.row:first-child{padding-top:2px}
+.lbl{font-size:13.5px;font-weight:600}
+.sub{font-size:11.5px;color:var(--mut);margin-top:2px}
 .sw{
-  width:46px;height:26px;border-radius:99px;background:#1E293B;position:relative;cursor:pointer;transition:.2s;
-  border:1px solid var(--line);flex-shrink:0;
+  width:46px;height:26px;border-radius:99px;background:#1E293B;position:relative;cursor:pointer;
+  transition:.2s;border:1px solid var(--line);flex-shrink:0;
 }
 .sw.on{background:var(--acc);border-color:var(--acc)}
 .sw::after{
   content:'';position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;
   background:#fff;transition:.2s;
 }
-.sw.on::after{left:22px;background:#05130E}
+.sw.on::after{left:22px;background:#04130D}
 
-.gpu-grid{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.chip{
-  padding:7px 11px;border-radius:10px;border:1px solid var(--line);background:#0B111E;
-  color:var(--fg);font-size:12px;font-weight:700;cursor:pointer;
-}
-.chip.on{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.5);color:var(--acc2)}
-
-.stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.stat{background:#0B111E;border:1px solid var(--line);border-radius:12px;padding:10px}
-.stat .k{font-size:10.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
-.stat .v{font-size:14px;font-weight:700;margin-top:3px;word-break:break-word}
-
-.tabs{
-  position:fixed;left:12px;right:12px;bottom:12px;
-  display:flex;gap:6px;background:rgba(17,24,39,.94);backdrop-filter:blur(12px);
-  border:1px solid var(--line);border-radius:16px;padding:6px;
-}
-.tabs button{
-  flex:1;border:none;background:transparent;color:var(--mut);font-size:12px;font-weight:700;
-  padding:10px 4px;border-radius:11px;cursor:pointer;
-}
-.tabs button.on{background:rgba(0,229,160,.14);color:var(--acc)}
-.page{display:none}.page.on{display:block}
-
+.foot{font-size:11.5px;color:var(--mut);line-height:1.5;text-align:center;margin-top:8px}
 #toast{
-  position:fixed;left:50%;bottom:82px;transform:translateX(-50%) translateY(16px);
+  position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(16px);
   background:#1E293B;color:#fff;padding:9px 16px;border-radius:99px;font-size:12.5px;font-weight:600;
   border:1px solid rgba(255,255,255,.15);opacity:0;pointer-events:none;transition:.2s;z-index:99;
 }
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-.note{font-size:12px;line-height:1.5;color:var(--mut)}
-.note b{color:var(--fg)}
 </style>
 </head>
 <body>
 
 <div class="hdr">
-  <div class="brand">
+  <div>
     <h1>M5 <span>FrameGen</span></h1>
-    <p>POCO M5 · Helio G99 · Mali-G57 MC2 · Bebas Lisensi</p>
+    <p>v2.0 · Zero-Waste GLSL · POCO M5</p>
   </div>
-  <div class="badge" id="rootBadge">Checking...</div>
+  <div class="badge" id="rootBadge">Checking</div>
 </div>
 
-<!-- TAB 1: FRAME GEN -->
-<div class="page on" id="tab-fg">
-  <div class="hero">
-    <div class="hero-top">
-      <div>
-        <div style="font-size:11px;color:var(--mut);font-weight:700;text-transform:uppercase">Status Engine</div>
-        <div class="fps-big" id="fpsVal">-- → --<small>FPS</small></div>
-      </div>
-      <div class="badge" id="fgBadge">STOP</div>
+<div class="hero">
+  <div class="hero-stats">
+    <div>
+      <div style="font-size:10.5px;color:var(--mut);font-weight:700;text-transform:uppercase;margin-bottom:4px">FPS Asli → Output</div>
+      <div class="fps" id="fpsVal">-- → --<small>FPS</small></div>
     </div>
-    <button class="btn-main" id="btnToggle" onclick="toggleFg()">▶ Mulai Frame Gen</button>
+    <div class="temp">
+      <small>Suhu</small>
+      <span id="tempVal">--°C</span>
+    </div>
   </div>
+  <button class="btn-main" id="btnToggle" onclick="toggleFg()">▶ Mulai Frame Gen</button>
+</div>
 
-  <div class="card">
-    <h2>Mode Target FPS</h2>
-    <div class="seg" id="segMode">
-      <button data-v="30to60" onclick="setCfg('mode','30to60')">30 → 60</button>
-      <button data-v="45to90" onclick="setCfg('mode','45to90')">45 → 90</button>
-      <button data-v="auto" onclick="setCfg('mode','auto')">Auto</button>
-    </div>
-    <p class="note" style="margin-top:8px">Untuk <b>Helio G99</b> paling adem & stabil di mode <b>30 → 60 FPS</b>. Gunakan <b>45 → 90</b> saat panel 90Hz aktif.</p>
-  </div>
-
-  <div class="card">
-    <h2>Kualitas Motion Vector (Mali-G57)</h2>
-    <div class="seg" id="segQual">
-      <button data-v="6" onclick="setCfg('quality',6)">Hemat (1/6)</button>
-      <button data-v="4" onclick="setCfg('quality',4)">Seimbang (1/4)</button>
-      <button data-v="3" onclick="setCfg('quality',3)">Tajam (1/3)</button>
-    </div>
-    <div class="row" style="margin-top:8px">
-      <div>
-        <div class="row-lbl">UI / HUD Static Guard</div>
-        <div class="row-sub">Kurangi bayangan pada teks & tombol diam</div>
-      </div>
-      <div class="sw on" id="swGuard" onclick="toggleCfgBool('uiGuard')"></div>
-    </div>
-    <div class="row">
-      <div>
-        <div class="row-lbl">Floating Pill FPS & Suhu</div>
-        <div class="row-sub">Bisa digeser ke posisi mana saja</div>
-      </div>
-      <div class="sw on" id="swHud" onclick="toggleCfgBool('showHud')"></div>
-    </div>
-    <div class="row">
-      <div>
-        <div class="row-lbl">Resolusi Buffer Capture</div>
-        <div class="row-sub">Lebih kecil = lebih ringan & dingin</div>
-      </div>
-      <span id="capLbl" style="font-size:12px;font-weight:700;color:var(--acc2)">75%</span>
-    </div>
-    <div class="seg" id="segCap">
-      <button data-v="0.5" onclick="setCfg('captureScale',0.5)">50%</button>
-      <button data-v="0.65" onclick="setCfg('captureScale',0.65)">65%</button>
-      <button data-v="0.75" onclick="setCfg('captureScale',0.75)">75%</button>
-      <button data-v="1.0" onclick="setCfg('captureScale',1.0)">100%</button>
-    </div>
+<div class="card">
+  <h2>Target Refresh Rate</h2>
+  <div class="seg" id="segMode">
+    <button data-v="30to60" onclick="setCfg('mode','30to60')">30 → 60 FPS (60Hz)</button>
+    <button data-v="45to90" onclick="setCfg('mode','45to90')">45 → 90 FPS (90Hz)</button>
   </div>
 </div>
 
-<!-- TAB 2: ROOT TUNING -->
-<div class="page" id="tab-tune">
-  <div class="card">
-    <h2>CPU Governor (2× A76 + 6× A55)</h2>
-    <div class="seg">
-      <button onclick="runTune('cpu hemat')">Hemat</button>
-      <button onclick="runTune('cpu seimbang')">Seimbang</button>
-      <button onclick="runTune('cpu performa')">Performa</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>GPU Clock Lock (MediaTek MT6789)</h2>
-    <div class="row-sub" id="gpuMethod">Membaca tabel OPP GPU...</div>
-    <div class="gpu-grid" id="gpuList"></div>
-    <div style="margin-top:10px">
-      <button class="chip" style="border-color:rgba(251,113,133,.4);color:var(--bad)" onclick="runTune('gpu_unlock')">↺ Unlock GPU (Auto)</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>Layar POCO M5 (1080×2408 · 90Hz)</h2>
-    <div class="row-lbl" style="font-size:12.5px;margin-bottom:4px">Refresh Rate Lock</div>
-    <div class="seg">
-      <button onclick="runTune('rr 60')">60 Hz (Adem)</button>
-      <button onclick="runTune('rr 90')">90 Hz (Halus)</button>
-    </div>
-    <div class="row-lbl" style="font-size:12.5px;margin:12px 0 4px">Resolution Downscale (wm size)</div>
-    <div class="seg">
-      <button onclick="runTune('scale 100')">100%</button>
-      <button onclick="runTune('scale 85')">85%</button>
-      <button onclick="runTune('scale 75')">75%</button>
-      <button onclick="runTune('scale 65')">65%</button>
-    </div>
+<div class="card">
+  <h2>Preset Kualitas (Mali-G57 MC2)</h2>
+  <div class="seg" id="segPreset">
+    <button data-v="adem" onclick="setCfg('preset','adem')">Adem</button>
+    <button data-v="seimbang" onclick="setCfg('preset','seimbang')">Seimbang</button>
+    <button data-v="tajam" onclick="setCfg('preset','tajam')">Tajam</button>
   </div>
 </div>
 
-<!-- TAB 3: INFO -->
-<div class="page" id="tab-info">
-  <div class="card">
-    <h2>Telemetry Perangkat</h2>
-    <div class="stats-grid" id="infoGrid">
-      <div class="stat"><div class="k">Model</div><div class="v" id="iModel">-</div></div>
-      <div class="stat"><div class="k">SoC / Board</div><div class="v" id="iSoc">-</div></div>
-      <div class="stat"><div class="k">CPU Gov</div><div class="v" id="iGov">-</div></div>
-      <div class="stat"><div class="k">Suhu CPU / Batt</div><div class="v" id="iTemp">-</div></div>
-      <div class="stat"><div class="k">Resolusi</div><div class="v" id="iWm">-</div></div>
-      <div class="stat"><div class="k">Refresh Rate</div><div class="v" id="iRr">-</div></div>
+<div class="card">
+  <h2>Optimasi Engine & Root Turbo</h2>
+  <div class="row">
+    <div>
+      <div class="lbl">UI / HUD Static Guard</div>
+      <div class="sub">Jaga minimap, tombol & teks game tajam</div>
     </div>
+    <div class="sw on" id="swGuard" onclick="toggleBool('uiGuard')"></div>
   </div>
-
-  <div class="card">
-    <h2>Tips Pemakaian POCO M5</h2>
-    <p class="note">
-      1. <b>Tanpa lisensi & tanpa iklan</b> — semua fitur jalan lokal.<br><br>
-      2. Jika GPU terasa panas saat main game berat + Frame Gen, aktifkan <b>Downscale 75%</b> + <b>Kualitas Hemat (1/6)</b>.<br><br>
-      3. Kalau overlay terasa lambat, pastikan game berjalan stabil di minimal 25–30 FPS asli agar hasil interpolasi mulus.
-    </p>
+  <div class="row">
+    <div>
+      <div class="lbl">Auto Root Turbo (MT6789)</div>
+      <div class="sub">Pin thread A76 + auto GPU lock saat Start/Stop</div>
+    </div>
+    <div class="sw on" id="swTurbo" onclick="toggleBool('autoTurbo')"></div>
+  </div>
+  <div class="row">
+    <div>
+      <div class="lbl">Thermal Guard (43°C)</div>
+      <div class="sub">Ringankan interpolasi otomatis saat panas</div>
+    </div>
+    <div class="sw on" id="swTherm" onclick="toggleBool('thermalGuard')"></div>
+  </div>
+  <div class="row">
+    <div>
+      <div class="lbl">Floating FPS Pill</div>
+      <div class="sub">Indikator FPS & suhu yang bisa digeser</div>
+    </div>
+    <div class="sw on" id="swHud" onclick="toggleBool('showHud')"></div>
   </div>
 </div>
 
-<div class="tabs">
-  <button class="on" onclick="tab('fg',this)">⚡ FrameGen</button>
-  <button onclick="tab('tune',this)">🛠 Root Tune</button>
-  <button onclick="tab('info',this)">📊 Info</button>
-</div>
+<div class="foot">100% gratis · tanpa lisensi · dioptimalkan untuk Helio G99 / Mali-G57 MC2</div>
 <div id="toast"></div>
 
 <script>
-let cfg = { mode:'30to60', quality:4, uiGuard:true, showHud:true, captureScale:0.75 };
+let cfg = { mode:'30to60', preset:'seimbang', uiGuard:true, autoTurbo:true, thermalGuard:true, showHud:true };
 
 function toast(msg){
   const el = document.getElementById('toast');
@@ -251,100 +166,42 @@ function toast(msg){
 }
 window.onToast = toast;
 
-function tab(name, btn){
-  document.querySelectorAll('.page').forEach(p=>p.classList.remove('on'));
-  document.getElementById('tab-'+name).classList.add('on');
-  document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('on'));
-  btn.classList.add('on');
-  if(name==='tune') loadGpuList();
-  if(name==='info') loadInfo();
-}
-
-function renderCfg(){
+function render(){
   document.querySelectorAll('#segMode button').forEach(b=>b.classList.toggle('on', b.dataset.v===cfg.mode));
-  document.querySelectorAll('#segQual button').forEach(b=>b.classList.toggle('on', Number(b.dataset.v)===cfg.quality));
-  document.querySelectorAll('#segCap button').forEach(b=>b.classList.toggle('on', Math.abs(Number(b.dataset.v)-cfg.captureScale)<0.01));
+  document.querySelectorAll('#segPreset button').forEach(b=>b.classList.toggle('on', b.dataset.v===cfg.preset));
   document.getElementById('swGuard').classList.toggle('on', !!cfg.uiGuard);
+  document.getElementById('swTurbo').classList.toggle('on', !!cfg.autoTurbo);
+  document.getElementById('swTherm').classList.toggle('on', !!cfg.thermalGuard);
   document.getElementById('swHud').classList.toggle('on', !!cfg.showHud);
-  document.getElementById('capLbl').textContent = Math.round(cfg.captureScale*100)+'%';
 }
 
 function setCfg(k, v){
   cfg[k] = v;
-  renderCfg();
-  if(window.M5){ M5.saveConfig(JSON.stringify(cfg)); toast('Pengaturan disimpan'); }
+  render();
+  if(window.M5){ M5.saveConfig(JSON.stringify(cfg)); toast('Tersimpan'); }
 }
-function toggleCfgBool(k){ setCfg(k, !cfg[k]); }
-
-function toggleFg(){
-  if(window.M5) M5.toggleFg();
-}
+function toggleBool(k){ setCfg(k, !cfg[k]); }
+function toggleFg(){ if(window.M5) M5.toggleFg(); }
 
 window.onFgState = function(on){
   const btn = document.getElementById('btnToggle');
-  const bg = document.getElementById('fgBadge');
   btn.classList.toggle('stop', on);
   btn.textContent = on ? '■ Stop Frame Gen' : '▶ Mulai Frame Gen';
-  bg.textContent = on ? 'AKTIF' : 'STOP';
-  bg.className = 'badge ' + (on ? 'ok' : '');
 };
 
 function poll(){
   if(!window.M5) return;
   try{
     const s = JSON.parse(M5.getState());
-    cfg = { mode:s.mode, quality:s.quality, uiGuard:s.uiGuard, showHud:s.showHud, captureScale:s.captureScale };
-    renderCfg();
+    cfg = { mode:s.mode, preset:s.preset, uiGuard:s.uiGuard, autoTurbo:s.autoTurbo, thermalGuard:s.thermalGuard, showHud:s.showHud };
+    render();
     const rb = document.getElementById('rootBadge');
-    rb.textContent = s.rootOk ? 'Root OK' : 'Non-Root';
+    rb.textContent = s.rootOk ? 'Root Turbo' : 'Non-Root';
     rb.className = 'badge ' + (s.rootOk ? 'ok' : 'no');
     window.onFgState(s.running);
     document.getElementById('fpsVal').innerHTML = (s.running ? `${s.inFps} → ${s.outFps}` : '-- → --') + '<small>FPS</small>';
+    document.getElementById('tempVal').textContent = (s.tempC && s.tempC > 1) ? s.tempC.toFixed(1)+'°C' : '--°C';
   }catch(e){}
-}
-
-function kv(text){
-  const o={};
-  text.split('\n').forEach(l=>{ const i=l.indexOf('='); if(i>0) o[l.slice(0,i).trim()]=l.slice(i+1).trim(); });
-  return o;
-}
-
-function runTune(args){
-  if(!window.M5){ toast('Bridge tidak tersedia'); return; }
-  const r = JSON.parse(M5.tune(args));
-  toast(r.code===0 ? (r.stdout || 'OK') : ('Gagal: '+(r.stderr||r.stdout)));
-}
-
-function loadGpuList(){
-  if(!window.M5) return;
-  const r = JSON.parse(M5.tune('gpu_list'));
-  const lines = r.stdout.split('\n').map(x=>x.trim()).filter(Boolean);
-  const method = (lines[0]||'').replace('method=','');
-  document.getElementById('gpuMethod').textContent = method==='none' ? 'GPU OPP tidak terdeteksi (butuh root)' : 'Metode: ' + method;
-  const box = document.getElementById('gpuList');
-  box.innerHTML = '';
-  if(lines[1]){
-    lines[1].split(/\s+/).filter(Boolean).forEach(mhz=>{
-      const b = document.createElement('button');
-      b.className = 'chip';
-      b.textContent = mhz + ' MHz';
-      b.onclick = ()=>runTune('gpu_lock ' + mhz);
-      box.appendChild(b);
-    });
-  }
-}
-
-function loadInfo(){
-  if(!window.M5) return;
-  const r = JSON.parse(M5.tune('info'));
-  if(r.code!==0){ toast('Butuh akses root untuk membaca telemetry penuh'); return; }
-  const m = kv(r.stdout);
-  document.getElementById('iModel').textContent = (m.model||'-') + ' (' + (m.device||'-') + ')';
-  document.getElementById('iSoc').textContent = (m.soc||m.platform||'-') + ' · A' + (m.android||'?');
-  document.getElementById('iGov').textContent = (m.gov0||'?') + ' / ' + (m.gov6||'?');
-  document.getElementById('iTemp').textContent = (m.temp_cpu||'--') + '°C / ' + (m.temp_batt||'--') + '°C';
-  document.getElementById('iWm').textContent = (m.wm||'-').replace('Override size: ','');
-  document.getElementById('iRr').textContent = (m.min_rr||'?') + ' - ' + (m.peak_rr||'?') + ' Hz';
 }
 
 poll();

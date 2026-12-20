@@ -60,18 +60,19 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getState(): String {
             val cfg = FgConfig.load(this@MainActivity)
-            val rootOk = RootShell.isRooted()
             return JSONObject().apply {
                 put("running", FgService.isRunning)
                 put("inFps", FgService.lastInFps)
                 put("outFps", FgService.lastOutFps)
+                put("tempC", FgService.lastTempC.toDouble())
                 put("overlayOk", Settings.canDrawOverlays(this@MainActivity))
-                put("rootOk", rootOk)
+                put("rootOk", RootShell.isRooted())
                 put("mode", cfg.mode)
-                put("quality", cfg.quality)
+                put("preset", cfg.preset)
                 put("uiGuard", cfg.uiGuard)
+                put("autoTurbo", cfg.autoTurbo)
+                put("thermalGuard", cfg.thermalGuard)
                 put("showHud", cfg.showHud)
-                put("captureScale", cfg.captureScale.toDouble())
             }.toString()
         }
 
@@ -81,10 +82,11 @@ class MainActivity : AppCompatActivity() {
                 val o = JSONObject(json)
                 val cfg = FgConfig(
                     mode = o.optString("mode", "30to60"),
-                    quality = o.optInt("quality", 4),
+                    preset = o.optString("preset", "seimbang"),
                     uiGuard = o.optBoolean("uiGuard", true),
-                    showHud = o.optBoolean("showHud", true),
-                    captureScale = o.optDouble("captureScale", 0.75).toFloat()
+                    autoTurbo = o.optBoolean("autoTurbo", true),
+                    thermalGuard = o.optBoolean("thermalGuard", true),
+                    showHud = o.optBoolean("showHud", true)
                 )
                 cfg.save(this@MainActivity)
                 if (FgService.isRunning) {
@@ -99,19 +101,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun requestOverlay() {
-            if (!Settings.canDrawOverlays(this@MainActivity)) {
-                runOnUiThread {
-                    val i = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                    startActivity(i)
-                }
-            }
-        }
-
-        @JavascriptInterface
         fun toggleFg() {
             runOnUiThread {
                 if (FgService.isRunning) {
@@ -121,24 +110,18 @@ class MainActivity : AppCompatActivity() {
                     notifyJs("window.onFgState && window.onFgState(false)")
                 } else {
                     if (!Settings.canDrawOverlays(this@MainActivity)) {
-                        requestOverlay()
-                        notifyJs("window.onToast && window.onToast('Aktifkan izin Tampil di atas aplikasi lain dulu')")
+                        val i = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(i)
+                        notifyJs("window.onToast && window.onToast('Aktifkan izin Tampil di atas aplikasi lain')")
                         return@runOnUiThread
                     }
                     val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                     projectionLauncher.launch(mpm.createScreenCaptureIntent())
                 }
             }
-        }
-
-        @JavascriptInterface
-        fun tune(args: String): String {
-            val r = RootShell.runTune(this@MainActivity, args)
-            return JSONObject().apply {
-                put("code", r.code)
-                put("stdout", r.stdout)
-                put("stderr", r.stderr)
-            }.toString()
         }
     }
 }
